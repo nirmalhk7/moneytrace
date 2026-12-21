@@ -20,7 +20,8 @@ For the actual PostgreSQL journal, follow the repository's
 **Return after settlement**. The lab runs a $100 job with a $90 payout and a $10
 platform fee. In the Payout case file, switch among **Clean settlement**,
 **Duplicate settlement**, and **Late return** to inspect recorded checkpoints
-from that run. The switch is read-only. The export contains the complete case. Download the incident evidence and run
+from that run. The export contains the complete case. Download the incident
+evidence and run
 `pnpm evidence:verify /path/to/incident-evidence.json`.
 
 ## 90-second narration
