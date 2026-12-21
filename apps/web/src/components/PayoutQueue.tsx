@@ -101,11 +101,7 @@ export function PayoutQueue({
 						Scroll across to see payout details and actions.
 					</p>
 					{/* biome-ignore lint/a11y/noNoninteractiveTabindex: The horizontal scroll region must be keyboard-focusable. */}
-					<section
-						className="table-wrap"
-						tabIndex={0}
-						aria-label="Payout obligations"
-					>
+					<section className="table-wrap" tabIndex={0} aria-label="Payouts">
 						<table>
 							<thead>
 								<tr>

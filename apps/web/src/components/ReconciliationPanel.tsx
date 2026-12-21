@@ -303,11 +303,7 @@ function FindingsTable({
 						Scroll across to see the report evidence.
 					</p>
 					{/* biome-ignore lint/a11y/noNoninteractiveTabindex: The horizontal scroll region must be keyboard-focusable. */}
-					<section
-						className="table-wrap"
-						tabIndex={0}
-						aria-label="Reconciliation findings"
-					>
+					<section className="table-wrap" tabIndex={0} aria-label="Findings">
 						<table>
 							<thead>
 								<tr>
