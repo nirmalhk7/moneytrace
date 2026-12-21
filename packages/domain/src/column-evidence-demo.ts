@@ -61,12 +61,12 @@ export const demoSteps = [
 	},
 	{
 		title: "Replay delayed and duplicate events",
-		events: [settled, returned, submitted, settled, returned],
+		events: [settled, settled, returned, submitted, returned],
 		report: [settlementRow],
 	},
 	{
 		title: "Compare updated report",
-		events: [settled, returned, submitted, settled, returned],
+		events: [settled, settled, returned, submitted, returned],
 		report: [settlementRow, returnRow],
 	},
 ];

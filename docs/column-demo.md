@@ -18,18 +18,28 @@ or network requests to Column.
 For the actual PostgreSQL journal, follow the repository's
 [local setup](../README.md#run-locally), open **Failure Lab**, and choose
 **Return after settlement**. The lab runs a $100 job with a $90 payout and a $10
-platform fee. Download the incident evidence and run
+platform fee. In the Payout case file, switch among **Clean settlement**,
+**Duplicate settlement**, and **Late return** to inspect recorded checkpoints
+from that run. The switch is read-only. The export contains the complete case. Download the incident evidence and run
 `pnpm evidence:verify /path/to/incident-evidence.json`.
 
 ## 90-second narration
 
-| Time | Show and say |
-| --- | --- |
-| 0–15s | **Match settlement.** “This marketplace owes a contractor $90. Here are the Column-shaped settlement event, transfer ID, and matching $90 debit in the transaction report.” |
-| 15–30s | **Observe late return.** “The return is now visible with reason R02. The original report still shows only settlement. The case calls out the missing return row in this report.” |
-| 30–50s | **Replay delayed and duplicate events.** “Open delivery order and provider timeline. Submission arrived late and both terminal events were redelivered. Three distinct observations still describe the same return.” |
-| 50–65s | **Compare updated report.** “The return row now corroborates the $90 credit against the same account. The two correlated rows net to zero. Download the trace to see the event IDs and report row numbers.” |
-| 65–90s | **Failure Lab and verifier.** “The isolated database ran those deliveries through the actual ledger service. One return journal restored bank cash, reopened the $90 payable, and preserved the $10 fee. The exported evidence can be verified offline. I built this around Column’s documented ordering and replay behavior so an operator can explain a financial exception using specific evidence.” |
+- **0–15s. Match settlement.** “This marketplace owes a contractor $90. Here
+  are the Column-shaped settlement event, transfer ID, and matching $90 debit.”
+- **15–30s. Observe late return.** “The return is now visible with reason R02.
+  The original report only covers settlement. Here’s the missing return row.”
+- **30–50s. Replay delayed and duplicate events.** “Compare delivery order
+  with the provider timeline. Submission arrived late, and both terminal events
+  were redelivered. Three distinct events still describe the same return.”
+- **50–65s. Compare updated report.** “The return row corroborates the $90
+  credit against the same account. The two correlated rows net to zero.
+  The downloaded trace includes event IDs and report row numbers.”
+- **65–90s. Open Failure Lab and inspect the journal.** “Switch from Clean
+  settlement to Duplicate settlement. Bank cash stays at $9,910. After the
+  late return it’s back at $10,000, the $90 payable is due, and the $10 fee
+  is intact. One return journal explains the change. The exported evidence
+  can be verified offline.”
 
 ## Recruiter note draft
 

@@ -55,9 +55,9 @@ describe("incident replay API", () => {
 				expect(evidence.version).toBe(2);
 				expect(replay.deliveries.map(({ decision }) => decision)).toEqual([
 					"applied",
+					"duplicate",
 					"applied",
 					"older_observation",
-					"duplicate",
 					"duplicate",
 				]);
 				expect(replay.attemptStatus).toBe("returned");

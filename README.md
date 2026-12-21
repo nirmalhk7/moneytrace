@@ -42,7 +42,7 @@ returned obligation and submit it again to create a new payout attempt.
 ## Demo walkthroughs
 
 Run `pnpm demo:column` after installing dependencies to open the standalone
-Column evidence walkthrough. It runs entirely in the browser with synthetic
+Payout case file. It runs entirely in the browser with synthetic
 fixtures. For the 90-second narration, local journal check, and provider
 capability coverage, see [the Column demo guide](docs/column-demo.md).
 

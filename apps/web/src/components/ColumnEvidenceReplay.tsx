@@ -83,7 +83,7 @@ export function ColumnEvidenceReplay() {
 			className="column-evidence"
 			aria-labelledby="column-evidence-heading"
 		>
-			<h3 id="column-evidence-heading">Column evidence replay</h3>
+			<h3 id="column-evidence-heading">Payout case file</h3>
 			<p>
 				Trace one expected ACH payout through event deliveries and an account
 				transaction report. Files stay in this tab.
@@ -207,10 +207,11 @@ async function readEvidenceFile(
 	return file.text();
 }
 
-function EvidenceResult({
+export function EvidenceResult({
 	trace,
 	synthetic,
-}: { trace: Trace; synthetic: boolean }) {
+	allowDownload = true,
+}: { trace: Trace; synthetic: boolean; allowDownload?: boolean }) {
 	const source = synthetic ? "synthetic fixture" : "user-supplied files";
 	const duplicates = trace.deliveries.filter(
 		(event) => event.disposition === "duplicate",
@@ -238,6 +239,9 @@ function EvidenceResult({
 					))}
 				</ul>
 			)}
+			<p>
+				<strong>Next step</strong> {nextStep(trace)}
+			</p>
 			<div className="column-evidence-stages">
 				{trace.stages.map((stage) => (
 					<div key={stage.type}>
@@ -299,15 +303,40 @@ function EvidenceResult({
 				Results cover the supplied files. Event authenticity and report coverage
 				are unverified.
 			</p>
-			<button
-				type="button"
-				className="button outline small"
-				onClick={() => downloadTrace(trace, source)}
-			>
-				Download trace JSON
-			</button>
+			{allowDownload && (
+				<button
+					type="button"
+					className="button outline small"
+					onClick={() => downloadTrace(trace, source)}
+				>
+					Download trace JSON
+				</button>
+			)}
 		</div>
 	);
+}
+
+function nextStep(trace: Trace): string {
+	const observed = trace.stages.filter(
+		(stage) => stage.events.length || stage.rows.length,
+	);
+	if (
+		trace.reviewReasons.length ||
+		observed.some(
+			(stage) =>
+				stage.rows.length > 0 &&
+				stage.result !== "Event and report row correlate",
+		)
+	) {
+		return "Review the conflicting or incomplete evidence before changing the ledger or retrying.";
+	}
+	if (!observed.length || observed.some((stage) => stage.rows.length === 0)) {
+		return "Wait for a report that includes the missing evidence, then compare again.";
+	}
+	if (trace.status === "Return observed") {
+		return "Review the returned payout and its payable before deciding whether to retry.";
+	}
+	return "Keep the settlement evidence with this payout.";
 }
 
 function shortType(type: string) {
