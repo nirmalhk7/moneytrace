@@ -8,6 +8,7 @@ import { formatUsd } from "./lib/money";
 import { ActivityPanel } from "./components/ActivityPanel";
 import { ActionNotices } from "./components/ActionNotices";
 import { ContractorMappings } from "./components/ContractorMappings";
+import { ColumnEvidenceReplay } from "./components/ColumnEvidenceReplay";
 import { FailureLabPanel } from "./components/FailureLabPanel";
 import { JobCreateForm } from "./components/JobCreateForm";
 import { JobsPanel } from "./components/JobsPanel";
@@ -314,6 +315,9 @@ function App() {
 
 					<FailureLabPanel enabled={overview.bankMode === "replay"} />
 					<ReconciliationPanel />
+					<div className="panel">
+						<ColumnEvidenceReplay />
+					</div>
 
 					<footer className="page-footer">
 						<span>
@@ -337,6 +341,13 @@ if (!root) throw new Error("Missing app root.");
 
 createRoot(root).render(
 	<Theme accentColor="blue" grayColor="slate" radius="small" scaling="100%">
-		<App />
+		{new URLSearchParams(window.location.search).get("demo") === "column" ? (
+			<main className="main-content column-evidence-demo">
+				<h1>Money Trace</h1>
+				<ColumnEvidenceReplay />
+			</main>
+		) : (
+			<App />
+		)}
 	</Theme>,
 );

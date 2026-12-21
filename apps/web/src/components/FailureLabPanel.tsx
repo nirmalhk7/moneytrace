@@ -1,11 +1,12 @@
-import { useState } from "react";
 import {
-	verifyIncidentEvidence,
 	type IncidentEvidence,
 	type IncidentScenario,
+	verifyIncidentEvidence,
 } from "@money-trace/domain";
+import { useState } from "react";
 
 import { request } from "../lib/api";
+import { formatUsd } from "../lib/money";
 
 interface IncidentRun {
 	evidence: IncidentEvidence;
@@ -30,7 +31,7 @@ const scenarios: Array<{
 	{
 		id: "late_return",
 		title: "Return after settlement",
-		detail: "Restore bank cash and reopen only the contractor payable.",
+		detail: "Replay a Column-shaped ACH return, delayed event, and duplicates.",
 	},
 ];
 
@@ -122,6 +123,12 @@ export function FailureLabPanel({ enabled }: { enabled: boolean }) {
 								</li>
 							))}
 						</ol>
+						{run.evidence.columnReplay && (
+							<ColumnReturnResult
+								evidence={run.evidence}
+								replay={run.evidence.columnReplay}
+							/>
+						)}
 						{localVerification?.findings.map((finding) => (
 							<p className="report-message error-message" key={finding}>
 								{finding}
@@ -139,5 +146,45 @@ export function FailureLabPanel({ enabled }: { enabled: boolean }) {
 				)}
 			</div>
 		</section>
+	);
+}
+
+function ColumnReturnResult({
+	evidence,
+	replay,
+}: {
+	evidence: IncidentEvidence;
+	replay: NonNullable<IncidentEvidence["columnReplay"]>;
+}) {
+	const bankChange = evidence.journals
+		.flatMap(({ lines }) => lines)
+		.filter(({ account }) => account === "bank_cash")
+		.reduce(
+			(total, line) =>
+				total + BigInt(line.debitMinor) - BigInt(line.creditMinor),
+			0n,
+		);
+	const opening = BigInt(evidence.openingBankCashMinor);
+	return (
+		<div>
+			<p>
+				Bank cash {formatUsd(opening + bankChange)} after return ·{" "}
+				{formatUsd(evidence.feeRevenueMinor)} fee retained · payable{" "}
+				{replay.obligationStatus}
+			</p>
+			<details>
+				<summary>Inspect synthetic Column deliveries</summary>
+				<ol>
+					{replay.deliveries.map(({ event, deliveredAt, decision }) => (
+						<li key={deliveredAt}>
+							{event.type.split(".").at(-1)} · {decision.replaceAll("_", " ")}
+							<span className="table-sub">
+								{event.id} · created {event.createdAt} · delivered {deliveredAt}
+							</span>
+						</li>
+					))}
+				</ol>
+			</details>
+		</div>
 	);
 }

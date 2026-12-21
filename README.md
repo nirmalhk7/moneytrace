@@ -41,6 +41,11 @@ returned obligation and submit it again to create a new payout attempt.
 
 ## Demo walkthroughs
 
+Run `pnpm demo:column` after installing dependencies to open the standalone
+Column evidence walkthrough. It runs entirely in the browser with synthetic
+fixtures. For the 90-second narration, local journal check, and provider
+capability coverage, see [the Column demo guide](docs/column-demo.md).
+
 Recorded walkthroughs: [payout operations](output/playwright/demo/money-trace-demo.webm)
 and [report reconciliation](output/playwright/demo/money-trace-reconciliation.webm).
 The [Column JSON report](output/playwright/demo/column-report.json) contains

@@ -8,6 +8,7 @@
 	},
 	"scripts": {
 		"dev": "pnpm --parallel --filter @money-trace/server --filter @money-trace/web dev",
+		"demo:column": "pnpm --filter @money-trace/web dev --open /?demo=column",
 		"typecheck": "pnpm --recursive typecheck",
 		"test": "pnpm db:test:reset && pnpm --recursive test",
 		"db:test:reset": "node scripts/reset-test-db.mjs",
