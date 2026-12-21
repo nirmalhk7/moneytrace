@@ -50,7 +50,11 @@ export function PayoutQueue({
 	}
 
 	return (
-		<section className="panel payouts-panel" id="payouts" tabIndex={-1} aria-labelledby="payouts-title">
+		<section className="panel payouts-panel"
+			id="payouts"
+			tabIndex={-1}
+			aria-labelledby="payouts-title"
+		>
 			<div className="panel-heading payout-heading">
 				<div>
 					<h2 id="payouts-title">Contractor payout queue</h2>
@@ -90,59 +94,61 @@ export function PayoutQueue({
 					</button>
 				</div>
 			</div>
-			<div className="table-wrap" tabIndex={0} role="region" aria-label="Payout obligations">
-				<table>
-					<thead>
-						<tr>
-							<th className="check-cell">
-								<input
-									type="checkbox"
-									aria-label="Select due payouts"
-									checked={allDueSelected}
-									disabled={due.length === 0}
-									onChange={(event) =>
-										onSelectionChange(
-											event.target.checked ? due.map((item) => item.id) : [],
-										)
-									}
-								/>
-							</th>
-							<th>CONTRACTOR</th>
-							<th>JOB</th>
-							<th>AMOUNT</th>
-							<th>STATUS</th>
-							<th>UPDATED</th>
-							<th scope="col">Actions</th>
-						</tr>
-					</thead>
-					<tbody>
-						{obligations.map((obligation) => (
-							<ObligationRow
-								key={obligation.id}
-								obligation={obligation}
-								selected={selected.includes(obligation.id)}
-								busy={busy}
-								bankMode={bankMode}
-								onToggle={(checked) => toggleObligation(obligation, checked)}
-								onRetry={() => onRetry(obligation.id)}
-								onRecover={onRecover}
-								onSimulateLoss={() => onSimulateLoss(obligation.id)}
-								onSimulateMissingLedger={() =>
-									onSimulateMissingLedger(obligation.id)
-								}
-								onResolve={onResolve}
-							/>
-						))}
-						{obligations.length === 0 && (
-							<tr>
-								<td className="table-empty" colSpan={7}>
-									<span>✓</span> All approved contractor obligations are paid.
-								</td>
-							</tr>
-						)}
-					</tbody>
-				</table>
-			</div>
+			{obligations.length ? (
+				<>
+					<p className="table-scroll-hint">
+						Scroll across to see payout details and actions.
+					</p>
+					<div className="table-wrap" tabIndex={0} role="region" aria-label="Payout obligations">
+						<table>
+							<thead>
+								<tr>
+									<th className="check-cell">
+										<input
+											type="checkbox"
+											aria-label="Select due payouts"
+											checked={allDueSelected}
+											disabled={due.length === 0}
+											onChange={(event) =>
+												onSelectionChange(
+													event.target.checked ? due.map((item) => item.id) : [],
+												)
+											}
+										/>
+									</th>
+									<th>CONTRACTOR</th>
+									<th>JOB</th>
+									<th>AMOUNT</th>
+									<th>STATUS</th>
+									<th>UPDATED</th>
+									<th scope="col">Actions</th>
+								</tr>
+							</thead>
+							<tbody>
+								{obligations.map((obligation) => (
+									<ObligationRow
+										key={obligation.id}
+										obligation={obligation}
+										selected={selected.includes(obligation.id)}
+										busy={busy}
+										bankMode={bankMode}
+										onToggle={(checked) => toggleObligation(obligation, checked)}
+										onRetry={() => onRetry(obligation.id)}
+										onRecover={onRecover}
+										onSimulateLoss={() => onSimulateLoss(obligation.id)}
+										onSimulateMissingLedger={() =>
+											onSimulateMissingLedger(obligation.id)
+										}
+										onResolve={onResolve}
+									/>
+								))}
+							</tbody>
+						</table>
+					</div>
+				</>
+			) : (
+				<p className="table-empty-message">No open payout obligations.</p>
+			)}
 			<div className="table-footer">
 				<span>
 					Showing {obligations.length} open obligation

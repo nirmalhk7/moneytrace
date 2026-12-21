@@ -585,24 +585,24 @@ h1 {
 .report-import .text-input {
 	width: 100%;
 	padding: 0 9px;
-	border: 1px solid #e2e8e3;
+	border: 1px solid var(--control-line);
 	border-radius: 5px;
 }
 .report-file-input {
 	width: 100%;
-	min-height: 34px;
+	min-height: 42px;
 	padding: 7px;
-	border: 1px solid #e2e8e3;
+	border: 1px solid var(--control-line);
 	border-radius: 5px;
-	color: #738078;
+	color: var(--muted);
 	background: #fff;
-	font-size: 10px;
+	font-size: .875rem;
 }
 .report-hint,
 .report-message {
 	margin-top: 8px;
-	color: #89948d;
-	font-size: 9px;
+	color: var(--muted);
+	font-size: .8125rem;
 	line-height: 1.5;
 }
 .report-message {
@@ -621,8 +621,8 @@ h1 {
 	display: flex;
 	gap: 20px;
 	padding: 13px 0 10px;
-	color: #87928b;
-	font-size: 9px;
+	color: var(--muted);
+	font-size: .8125rem;
 }
 .reconciliation-summary span + span {
 	padding-left: 20px;
@@ -633,9 +633,9 @@ h1 {
 	padding: 5px 7px;
 	border: 1px solid #e7eae8;
 	border-radius: 5px;
-	color: #78837c;
+	color: var(--muted);
 	background: #f7f8f7;
-	font-size: 8px;
+	font-size: .75rem;
 	font-weight: 700;
 	text-transform: capitalize;
 	white-space: nowrap;
@@ -647,12 +647,12 @@ h1 {
 }
 .finding-badge.pending {
 	border-color: #e7e8df;
-	color: #8b805b;
+	color: #675a36;
 	background: #faf9f2;
 }
 .finding-badge.issue {
 	border-color: #f0ded8;
-	color: #a15e51;
+	color: #804b3d;
 	background: #fcf4f1;
 }
 .reconciliation-panel td {
@@ -1174,15 +1174,26 @@ input[type="checkbox"] {
 .danger-link {
 	color: #8b443e;
 }
-.table-empty {
-	height: 125px;
+.table-empty-message {
+	padding: 1.75rem 1rem;
+	border-top: 1px solid var(--line);
 	color: var(--muted);
 	text-align: center;
 	font-size: .875rem;
 }
-.table-empty span {
-	margin-right: 6px;
-	color: #5d9872;
+.table-scroll-hint {
+	display: none;
+	color: var(--muted);
+	font-size: .75rem;
+}
+@media (max-width: 820px) {
+	.table-scroll-hint {
+		display: block;
+		margin: 0 0 .5rem;
+	}
+	.payouts-panel .table-scroll-hint {
+		padding-inline: 14px;
+	}
 }
 .table-footer {
 	display: flex;
@@ -1282,8 +1293,8 @@ input[type="checkbox"] {
 }
 .activity-info small {
 	margin-top: 4px;
-	color: #aab1ad;
-	font-size: 7px;
+	color: var(--muted);
+	font-size: .75rem;
 }
 .activity-side {
 	display: grid;

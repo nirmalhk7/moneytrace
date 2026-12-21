@@ -33,6 +33,8 @@ function WorkspaceNavigation() {
 
 	useEffect(() => {
 		const updateLocation = () => setLocation(window.location.hash || "#top");
+		const destination = document.getElementById(window.location.hash.slice(1));
+		destination?.scrollIntoView();
 		window.addEventListener("hashchange", updateLocation);
 		return () => window.removeEventListener("hashchange", updateLocation);
 	}, []);
