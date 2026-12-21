@@ -160,11 +160,10 @@ function ReconciliationView({
 	onRepairLedger: (reportId: string, rowNumber: number) => void;
 }) {
 	return (
-		<section className="panel reconciliation-panel" id="reconciliation">
+		<section className="panel reconciliation-panel" id="reconciliation" tabIndex={-1} aria-labelledby="reconciliation-title">
 			<div className="panel-heading">
 				<div>
-					<div className="section-kicker">MONEY TRACE</div>
-					<h2>Settlement reconciliation</h2>
+					<h2 id="reconciliation-title">Settlement reconciliation</h2>
 					<p>
 						Compare payout attempts and ledger entries with Column report
 						evidence.
@@ -275,7 +274,7 @@ function FindingsTable({
 				<span>{data?.rows.length ?? 0} transaction rows</span>
 				<span>{data?.findings.length ?? 0} reconciliation findings</span>
 			</div>
-			<div className="table-wrap">
+			<div className="table-wrap" tabIndex={0} role="region" aria-label="Reconciliation findings">
 				<table>
 					<thead>
 						<tr>

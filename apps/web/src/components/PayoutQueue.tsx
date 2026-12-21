@@ -50,11 +50,10 @@ export function PayoutQueue({
 	}
 
 	return (
-		<section className="panel payouts-panel" id="payouts">
+		<section className="panel payouts-panel" id="payouts" tabIndex={-1} aria-labelledby="payouts-title">
 			<div className="panel-heading payout-heading">
 				<div>
-					<div className="section-kicker">PAYMENT OPERATIONS</div>
-					<h2>Contractor payout queue</h2>
+					<h2 id="payouts-title">Contractor payout queue</h2>
 					<p>
 						Choose due obligations to send. Returned payments require a
 						deliberate retry.
@@ -91,7 +90,7 @@ export function PayoutQueue({
 					</button>
 				</div>
 			</div>
-			<div className="table-wrap">
+			<div className="table-wrap" tabIndex={0} role="region" aria-label="Payout obligations">
 				<table>
 					<thead>
 						<tr>
@@ -100,6 +99,7 @@ export function PayoutQueue({
 									type="checkbox"
 									aria-label="Select due payouts"
 									checked={allDueSelected}
+									disabled={due.length === 0}
 									onChange={(event) =>
 										onSelectionChange(
 											event.target.checked ? due.map((item) => item.id) : [],
@@ -112,7 +112,7 @@ export function PayoutQueue({
 							<th>AMOUNT</th>
 							<th>STATUS</th>
 							<th>UPDATED</th>
-							<th />
+							<th scope="col">Actions</th>
 						</tr>
 					</thead>
 					<tbody>

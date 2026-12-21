@@ -16,11 +16,10 @@ export function ContractorMappings({
 	onSave: (contractor: Contractor) => void;
 }) {
 	return (
-		<article className="panel contractors-panel" id="contractors">
+		<article className="panel contractors-panel" id="contractors" tabIndex={-1} aria-labelledby="contractors-title">
 			<div className="panel-heading">
 				<div>
-					<div className="section-kicker">SANDBOX SETUP</div>
-					<h2>Contractor connections</h2>
+					<h2 id="contractors-title">Contractor connections</h2>
 					<p>Map each contractor to their Column counterparty.</p>
 				</div>
 				<span className="provider-mark">C</span>

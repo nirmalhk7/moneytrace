@@ -10,31 +10,21 @@ export function ActionNotices({
 	onDismissNotice: () => void;
 }) {
 	return (
-		<>
-			{error && (
-				<div className="notice error" role="alert">
-					<strong>Action needs attention.</strong> {error}
-					<button
-						type="button"
-						onClick={onDismissError}
-						aria-label="Dismiss error"
-					>
-						×
-					</button>
+		<div className="action-notices">
+			<div className="notice error" hidden={!error}>
+				<div role="alert">
+					{error && <><strong>Action needs attention.</strong> {error}</>}
 				</div>
-			)}
-			{notice && (
-				<output className="notice success">
-					<span>✓</span> {notice}
-					<button
-						type="button"
-						onClick={onDismissNotice}
-						aria-label="Dismiss notice"
-					>
-						×
-					</button>
-				</output>
-			)}
-		</>
+				<button type="button" onClick={onDismissError} aria-label="Dismiss error">
+					×
+				</button>
+			</div>
+			<div className="notice success" hidden={!notice}>
+				<div role="status">{notice}</div>
+				<button type="button" onClick={onDismissNotice} aria-label="Dismiss notice">
+					×
+				</button>
+			</div>
+		</div>
 	);
 }

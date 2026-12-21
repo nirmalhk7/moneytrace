@@ -16,13 +16,9 @@ export function JobsPanel({
 		<article className="panel jobs-panel">
 			<div className="panel-heading">
 				<div>
-					<div className="section-kicker">RECENT WORK</div>
 					<h2>Jobs &amp; approvals</h2>
 					<p>Approve only after the scope and split are correct.</p>
 				</div>
-				<a className="quiet-link" href="#jobs">
-					View all <span>↗</span>
-				</a>
 			</div>
 			{jobs.length ? (
 				<div className="job-list">

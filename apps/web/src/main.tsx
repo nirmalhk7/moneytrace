@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Theme } from "@radix-ui/themes";
 
@@ -16,6 +16,53 @@ import { ReconciliationPanel } from "./components/ReconciliationPanel";
 import { useOperations } from "./hooks/useOperations";
 import { request } from "./lib/api";
 import type { Overview } from "./types";
+
+const workspaceLinks = [
+	["top", "Overview"],
+	["jobs", "Jobs & approvals"],
+	["payouts", "Payout queue"],
+	["activity", "Activity"],
+	["reconciliation", "Reconciliation"],
+	["failure-lab", "Failure Lab"],
+	["contractors", "Contractors"],
+] as const;
+
+function WorkspaceNavigation() {
+	const menu = useRef<HTMLDetailsElement>(null);
+	const [location, setLocation] = useState(() => window.location.hash || "#top");
+
+	useEffect(() => {
+		const updateLocation = () => setLocation(window.location.hash || "#top");
+		window.addEventListener("hashchange", updateLocation);
+		return () => window.removeEventListener("hashchange", updateLocation);
+	}, []);
+
+	const links = workspaceLinks.map(([id, label]) => (
+		<a
+			key={id}
+			className="nav-link"
+			href={`#${id}`}
+			aria-current={location === `#${id}` ? "location" : undefined}
+			onClick={(event) => {
+				if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+				if (menu.current) menu.current.open = false;
+				document.getElementById(id)?.focus({ preventScroll: true });
+			}}
+		>
+			{label}
+		</a>
+	));
+
+	return (
+		<>
+			<nav className="desktop-nav" aria-label="Main navigation">{links}</nav>
+			<details className="mobile-nav" ref={menu}>
+				<summary>Jump to</summary>
+				<nav aria-label="Main navigation">{links}</nav>
+			</details>
+		</>
+	);
+}
 
 function App() {
 	const [overview, setOverview] = useState<Overview | null>(null);
@@ -86,7 +133,7 @@ function App() {
 					<span className="brand-mark">M</span>
 					<span>Money Trace</span>
 				</div>
-				<p>{loadError || "Connecting to the local ledger…"}</p>
+				{loadError ? <p role="alert">{loadError}</p> : <p role="status">Connecting to the local ledger…</p>}
 				{loadError && (
 					<button
 						type="button"
@@ -110,29 +157,7 @@ function App() {
 				<div className="workspace-chip">
 					<span className="workspace-dot" /> LOCAL WORKSPACE
 				</div>
-				<nav aria-label="Main navigation">
-					<a className="nav-link active" href="#top">
-						<span className="nav-icon">◫</span>Overview
-					</a>
-					<a className="nav-link" href="#jobs">
-						<span className="nav-icon">▤</span>Jobs & approvals
-					</a>
-					<a className="nav-link" href="#payouts">
-						<span className="nav-icon">⇧</span>Payout queue
-					</a>
-					<a className="nav-link" href="#activity">
-						<span className="nav-icon">◷</span>Activity
-					</a>
-					<a className="nav-link" href="#reconciliation">
-						<span className="nav-icon">⌕</span>Reconciliation
-					</a>
-					<a className="nav-link" href="#failure-lab">
-						<span className="nav-icon">⟳</span>Failure Lab
-					</a>
-					<a className="nav-link" href="#contractors">
-						<span className="nav-icon">♙</span>Contractors
-					</a>
-				</nav>
+				<WorkspaceNavigation />
 				<div className="sidebar-bottom">
 					<div className="ledger-card">
 						<span className="ledger-icon">✓</span>
@@ -147,12 +172,11 @@ function App() {
 							<strong>Local operator</strong>
 							<small>Owner access</small>
 						</span>
-						<span className="operator-menu">···</span>
 					</div>
 				</div>
 			</aside>
 
-			<main className="main-content" id="top">
+			<main className="main-content" id="top" tabIndex={-1}>
 				<header className="topbar">
 					<div className="breadcrumbs">
 						<span>Operations</span>
@@ -181,20 +205,7 @@ function App() {
 				<div className="page-content">
 					<div className="page-heading">
 						<div>
-							<div className="eyebrow">
-								<span className="eyebrow-line" />{" "}
-								{new Intl.DateTimeFormat("en-US", {
-									weekday: "long",
-									month: "long",
-									day: "numeric",
-									year: "numeric",
-								})
-									.format(new Date())
-									.toUpperCase()}
-							</div>
-							<h1>
-								Good morning, Nirmal <span className="wave">✳</span>
-							</h1>
+							<h1>Good morning, Nirmal</h1>
 							<p>Here’s where your contractor payouts stand today.</p>
 						</div>
 						<button
@@ -217,7 +228,6 @@ function App() {
 						<article className="summary-card primary-summary">
 							<div className="summary-top">
 								<span>Available cash</span>
-								<span className="summary-icon cash-icon">⌁</span>
 							</div>
 							<output>{formatUsd(overview.balances.availableCash)}</output>
 							<div className="summary-foot">
@@ -228,7 +238,6 @@ function App() {
 						<article className="summary-card">
 							<div className="summary-top">
 								<span>Ready to allocate</span>
-								<span className="summary-icon allocate-icon">↗</span>
 							</div>
 							<output>{formatUsd(overview.balances.unallocatedFunds)}</output>
 							<div className="summary-foot">
@@ -238,7 +247,6 @@ function App() {
 						<article className="summary-card">
 							<div className="summary-top">
 								<span>Contractor payables</span>
-								<span className="summary-icon payable-icon">⌗</span>
 							</div>
 							<output>
 								{formatUsd(overview.balances.outstandingPayables)}
@@ -248,14 +256,13 @@ function App() {
 						<article className="summary-card">
 							<div className="summary-top">
 								<span>In transit</span>
-								<span className="summary-icon transit-icon">⇢</span>
 							</div>
 							<output>{formatUsd(overview.balances.moneyInTransit)}</output>
 							<div className="summary-foot">Submitted to the payment rail</div>
 						</article>
 					</section>
 
-					<section className="work-grid" id="jobs">
+					<section className="work-grid" id="jobs" tabIndex={-1} aria-label="Jobs and approvals">
 						<JobCreateForm
 							contractors={overview.contractors}
 							busy={busy}
