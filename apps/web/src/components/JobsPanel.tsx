@@ -24,16 +24,6 @@ export function JobsPanel({
 					<h2>Jobs &amp; approvals</h2>
 					<p>Approve only after the scope and split are correct.</p>
 				</div>
-				{jobs.length > 5 && (
-					<button
-						className="link-button quiet-link"
-						type="button"
-						aria-expanded={showAll}
-						onClick={() => setShowAll((expanded) => !expanded)}
-					>
-						{showAll ? "Show fewer" : "View all"}
-					</button>
-				)}
 			</div>
 			{jobs.length ? (
 				<div className="job-list">
@@ -81,6 +71,16 @@ export function JobsPanel({
 			<div className="jobs-footer">
 				<span>
 					<i /> {jobs.length} {jobs.length === 1 ? "job" : "jobs"}
+					{jobs.length > 5 && (
+						<button
+							className="link-button"
+							type="button"
+							aria-expanded={showAll}
+							onClick={() => setShowAll((expanded) => !expanded)}
+						>
+							{showAll ? "Show fewer" : "View all"}
+						</button>
+					)}
 				</span>
 				<span>Fees stay separate from contractor payables</span>
 			</div>
