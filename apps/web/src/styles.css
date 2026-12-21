@@ -270,6 +270,7 @@ a {
 	gap: 17px;
 }
 .mode-indicator {
+	white-space: nowrap;
 	display: flex;
 	align-items: center;
 	gap: 7px;
@@ -1118,6 +1119,9 @@ input[type="checkbox"] {
 	max-width: 22ch;
 	overflow-wrap: anywhere;
 }
+.payouts-panel .table-main {
+	min-inline-size: 12ch;
+}
 .table-main {
 	color: #59655e;
 	font-size: .875rem;
@@ -1175,6 +1179,7 @@ input[type="checkbox"] {
 	color: #8b443e;
 }
 .table-empty-message {
+	display: block;
 	padding: 1.75rem 1rem;
 	border-top: 1px solid var(--line);
 	color: var(--muted);
@@ -1561,6 +1566,9 @@ input[type="checkbox"] {
 }
 
 @media (max-width: 520px) {
+	.top-avatar {
+		display: none;
+	}
 	.topbar {
 		padding: 0 13px;
 	}

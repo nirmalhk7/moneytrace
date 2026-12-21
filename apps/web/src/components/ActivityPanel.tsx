@@ -15,7 +15,12 @@ export function ActivityPanel({
 	onSync: (batchId: string) => void;
 }) {
 	return (
-		<article className="panel activity-panel" id="activity" tabIndex={-1} aria-labelledby="activity-title">
+		<article
+			className="panel activity-panel"
+			id="activity"
+			tabIndex={-1}
+			aria-labelledby="activity-title"
+		>
 			<div className="panel-heading">
 				<div>
 					<h2 id="activity-title">Recent payout activity</h2>

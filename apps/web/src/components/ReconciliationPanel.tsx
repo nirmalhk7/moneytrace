@@ -66,7 +66,7 @@ export function ReconciliationPanel() {
 			await refresh();
 			setNotice(
 				result.importedRows
-					? `Imported ${result.importedRows} transaction rows.`
+					? `Imported ${result.importedRows} transaction ${result.importedRows === 1 ? "row" : "rows"}.`
 					: "This report was already imported; existing evidence is unchanged.",
 			);
 		} catch (cause) {
@@ -161,7 +161,8 @@ function ReconciliationView({
 	onRepairLedger: (reportId: string, rowNumber: number) => void;
 }) {
 	return (
-		<section className="panel reconciliation-panel"
+		<section
+			className="panel reconciliation-panel"
 			id="reconciliation"
 			tabIndex={-1}
 			aria-labelledby="reconciliation-title"
@@ -205,8 +206,12 @@ function ReconciliationView({
 			)}
 			{data ? (
 				<FindingsTable data={data} busy={busy} onRepair={onRepairLedger} />
-			) : !error && (
-				<p className="table-empty-message" role="status">Loading reconciliation…</p>
+			) : (
+				!error && (
+					<output className="table-empty-message">
+						Loading reconciliation…
+					</output>
+				)
 			)}
 		</section>
 	);
@@ -279,16 +284,30 @@ function FindingsTable({
 	return (
 		<>
 			<div className="reconciliation-summary">
-				<span>{data.reports.length} reports loaded</span>
-				<span>{data.rows.length} transaction rows</span>
-				<span>{data.findings.length} reconciliation findings</span>
+				<span>
+					{data.reports.length}{" "}
+					{data.reports.length === 1 ? "report" : "reports"} loaded
+				</span>
+				<span>
+					{data.rows.length} transaction{" "}
+					{data.rows.length === 1 ? "row" : "rows"}
+				</span>
+				<span>
+					{data.findings.length} reconciliation{" "}
+					{data.findings.length === 1 ? "finding" : "findings"}
+				</span>
 			</div>
 			{data.findings.length ? (
 				<>
 					<p className="table-scroll-hint">
 						Scroll across to see the report evidence.
 					</p>
-					<div className="table-wrap" tabIndex={0} role="region" aria-label="Reconciliation findings">
+					{/* biome-ignore lint/a11y/noNoninteractiveTabindex: The horizontal scroll region must be keyboard-focusable. */}
+					<section
+						className="table-wrap"
+						tabIndex={0}
+						aria-label="Reconciliation findings"
+					>
 						<table>
 							<thead>
 								<tr>
@@ -301,10 +320,12 @@ function FindingsTable({
 							</thead>
 							<tbody>{renderFindingRows(data, busy, onRepair)}</tbody>
 						</table>
-					</div>
+					</section>
 				</>
 			) : (
-				<p className="table-empty-message">No findings. Import a report to compare provider evidence.</p>
+				<p className="table-empty-message">
+					No findings. Import a report to compare provider evidence.
+				</p>
 			)}
 		</>
 	);

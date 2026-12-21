@@ -29,7 +29,9 @@ const workspaceLinks = [
 
 function WorkspaceNavigation() {
 	const menu = useRef<HTMLDetailsElement>(null);
-	const [location, setLocation] = useState(() => window.location.hash || "#top");
+	const [location, setLocation] = useState(
+		() => window.location.hash || "#top",
+	);
 
 	useEffect(() => {
 		const updateLocation = () => setLocation(window.location.hash || "#top");
@@ -46,7 +48,8 @@ function WorkspaceNavigation() {
 			href={`#${id}`}
 			aria-current={location === `#${id}` ? "location" : undefined}
 			onClick={(event) => {
-				if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+				if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+					return;
 				if (menu.current) menu.current.open = false;
 				document.getElementById(id)?.focus({ preventScroll: true });
 			}}
@@ -57,7 +60,9 @@ function WorkspaceNavigation() {
 
 	return (
 		<>
-			<nav className="desktop-nav" aria-label="Main navigation">{links}</nav>
+			<nav className="desktop-nav" aria-label="Main navigation">
+				{links}
+			</nav>
 			<details className="mobile-nav" ref={menu}>
 				<summary>Jump to</summary>
 				<nav aria-label="Main navigation">{links}</nav>
@@ -135,7 +140,11 @@ function App() {
 					<span className="brand-mark">M</span>
 					<span>Money Trace</span>
 				</div>
-				{loadError ? <p role="alert">{loadError}</p> : <p role="status">Connecting to the local ledger…</p>}
+				{loadError ? (
+					<p role="alert">{loadError}</p>
+				) : (
+					<output>Connecting to the local ledger…</output>
+				)}
 				{loadError && (
 					<button
 						type="button"
@@ -264,7 +273,12 @@ function App() {
 						</article>
 					</section>
 
-					<section className="work-grid" id="jobs" tabIndex={-1} aria-label="Jobs and approvals">
+					<section
+						className="work-grid"
+						id="jobs"
+						tabIndex={-1}
+						aria-label="Jobs and approvals"
+					>
 						<JobCreateForm
 							contractors={overview.contractors}
 							busy={busy}

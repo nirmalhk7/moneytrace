@@ -16,7 +16,12 @@ export function ContractorMappings({
 	onSave: (contractor: Contractor) => void;
 }) {
 	return (
-		<article className="panel contractors-panel" id="contractors" tabIndex={-1} aria-labelledby="contractors-title">
+		<article
+			className="panel contractors-panel"
+			id="contractors"
+			tabIndex={-1}
+			aria-labelledby="contractors-title"
+		>
 			<div className="panel-heading">
 				<div>
 					<h2 id="contractors-title">Contractor connections</h2>

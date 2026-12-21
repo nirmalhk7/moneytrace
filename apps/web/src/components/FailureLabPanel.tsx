@@ -75,7 +75,12 @@ export function FailureLabPanel({ enabled }: { enabled: boolean }) {
 		: undefined;
 
 	return (
-		<section className="panel failure-lab-panel" id="failure-lab" tabIndex={-1} aria-labelledby="failure-lab-title">
+		<section
+			className="panel failure-lab-panel"
+			id="failure-lab"
+			tabIndex={-1}
+			aria-labelledby="failure-lab-title"
+		>
 			<div className="failure-lab-copy">
 				<h2 id="failure-lab-title">Can you break this payout?</h2>
 				<p>Isolated replay · No Column requests</p>
