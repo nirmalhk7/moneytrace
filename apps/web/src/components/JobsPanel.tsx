@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import type { Job } from "../types";
 import { dateLabel } from "../lib/date";
 import { formatUsd } from "../lib/money";
@@ -12,6 +14,8 @@ export function JobsPanel({
 	busy: boolean;
 	onApprove: (jobId: string) => void;
 }) {
+	const [showAll, setShowAll] = useState(false);
+	const visibleJobs = showAll ? jobs : jobs.slice(0, 5);
 	return (
 		<article className="panel jobs-panel">
 			<div className="panel-heading">
@@ -20,13 +24,20 @@ export function JobsPanel({
 					<h2>Jobs &amp; approvals</h2>
 					<p>Approve only after the scope and split are correct.</p>
 				</div>
-				<a className="quiet-link" href="#jobs">
-					View all <span>↗</span>
-				</a>
+				{jobs.length > 5 && (
+					<button
+						className="link-button quiet-link"
+						type="button"
+						aria-expanded={showAll}
+						onClick={() => setShowAll((expanded) => !expanded)}
+					>
+						{showAll ? "Show fewer" : "View all"}
+					</button>
+				)}
 			</div>
 			{jobs.length ? (
 				<div className="job-list">
-					{jobs.slice(0, 5).map((job) => (
+					{visibleJobs.map((job) => (
 						<div className="job-row" key={job.id}>
 							<div className="job-symbol">
 								{job.title.trim().charAt(0).toUpperCase()}
@@ -69,7 +80,7 @@ export function JobsPanel({
 			)}
 			<div className="jobs-footer">
 				<span>
-					<i /> {jobs.length} recent {jobs.length === 1 ? "job" : "jobs"}
+					<i /> {jobs.length} {jobs.length === 1 ? "job" : "jobs"}
 				</span>
 				<span>Fees stay separate from contractor payables</span>
 			</div>

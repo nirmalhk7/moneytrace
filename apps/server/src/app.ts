@@ -186,7 +186,11 @@ function registerReadRoutes(
 				 FROM jobs j
 			 LEFT JOIN job_allocations a ON a.job_id = j.id
 			 LEFT JOIN contractors c ON c.id = a.contractor_id
-			 GROUP BY j.id ORDER BY j.created_at DESC LIMIT 12`,
+			 WHERE j.status = 'draft' OR j.id IN (
+			   SELECT id FROM jobs WHERE status = 'approved'
+			   ORDER BY created_at DESC, id DESC LIMIT 12
+			 )
+			 GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC`,
 				),
 				pool.query(
 					`SELECT o.id, o.job_id AS "jobId", j.title AS "jobTitle",
@@ -204,7 +208,14 @@ function registerReadRoutes(
 			 WHERE o.status <> 'paid' ORDER BY o.created_at DESC`,
 				),
 				pool.query(
-					`SELECT pb.id, pb.status, pb.created_at AS "createdAt",
+					`WITH syncable_batches AS (
+			   SELECT DISTINCT batch_id FROM payout_attempts
+			   WHERE $1 = 'column' AND provider_transfer_id IS NOT NULL
+			     AND status IN ('initiated', 'submitted', 'settled')
+			     AND provider_status IS DISTINCT FROM 'completed'
+			 )
+			 SELECT pb.id, pb.status, pb.created_at AS "createdAt",
+			        sb.batch_id IS NOT NULL AS "canSync",
 			        json_agg(json_build_object(
 			          'id', pa.id, 'amount', pa.amount_minor::text, 'status', pa.status,
 			          'providerTransferId', pa.provider_transfer_id,
@@ -212,11 +223,16 @@ function registerReadRoutes(
 			          'obligationId', o.id, 'contractorName', c.name, 'jobTitle', j.title
 			        ) ORDER BY c.name) AS attempts
 				 FROM payout_batches pb
+			 LEFT JOIN syncable_batches sb ON sb.batch_id = pb.id
 			 JOIN payout_attempts pa ON pa.batch_id = pb.id
 			 JOIN obligations o ON o.id = pa.obligation_id
 			 JOIN contractors c ON c.id = o.contractor_id
 			 JOIN jobs j ON j.id = o.job_id
-			 GROUP BY pb.id ORDER BY pb.created_at DESC LIMIT 10`,
+			 WHERE sb.batch_id IS NOT NULL OR pb.id IN (
+			   SELECT id FROM payout_batches ORDER BY created_at DESC, id DESC LIMIT 10
+			 )
+			 GROUP BY pb.id, sb.batch_id ORDER BY pb.created_at DESC, pb.id DESC`,
+					[config.bankMode],
 				),
 			]);
 
@@ -314,6 +330,7 @@ function registerPayoutRoutes(
 			outcome: body.replayOutcome,
 			columnApiKey: config.columnApiKey,
 			columnBankAccountId: config.columnBankAccountId,
+			fetcher: config.columnFetcher,
 		});
 		return reply.status(201).send({ id: batch.id });
 	});
@@ -342,6 +359,7 @@ function registerPayoutRoutes(
 				mode: config.bankMode,
 				columnApiKey: config.columnApiKey,
 				columnBankAccountId: config.columnBankAccountId,
+				fetcher: config.columnFetcher,
 			});
 			return reply.status(201).send({ id: batch.id });
 		},

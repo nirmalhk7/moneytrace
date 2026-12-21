@@ -108,9 +108,13 @@ function classifyKnownTransfer(
 		expectedAmountMinor: transfer.amountMinor,
 		observedAmountMinor: transaction.amountMinor,
 	};
-	if (
-		absolute(BigInt(transaction.amountMinor)) !== BigInt(transfer.amountMinor)
-	) {
+	const observedAmount = BigInt(transaction.amountMinor);
+	const expectedAmount = BigInt(transfer.amountMinor);
+	const comparisonAmount =
+		transaction.transactionType === "ach.outgoing_transfer.settled"
+			? -observedAmount
+			: absolute(observedAmount);
+	if (comparisonAmount !== expectedAmount) {
 		return { ...resultBase, classification: "amount_mismatch" };
 	}
 	if (isReturned(transaction.transactionType)) {

@@ -12,7 +12,7 @@ interface AllocationDraft {
 interface JobCreateFormProps {
 	contractors: Contractor[];
 	busy: boolean;
-	onCreate: (draft: JobDraft) => Promise<void>;
+	onCreate: (draft: JobDraft) => Promise<boolean>;
 }
 
 function moneyToMinor(value: string): bigint | null {
@@ -64,7 +64,7 @@ export function JobCreateForm({
 
 	async function createJob(event: FormEvent<HTMLFormElement>): Promise<void> {
 		event.preventDefault();
-		await onCreate({
+		const created = await onCreate({
 			title,
 			gross,
 			platformFee,
@@ -73,6 +73,7 @@ export function JobCreateForm({
 				amount,
 			})),
 		});
+		if (!created) return;
 		setTitle("");
 		setGross("");
 		setPlatformFee("");

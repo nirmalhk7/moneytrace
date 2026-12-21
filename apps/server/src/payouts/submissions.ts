@@ -81,7 +81,7 @@ async function submitAttempt(
 				toStoredRequest(buildProviderRequest(attempt, options));
 		}
 	} catch (error) {
-		await recordSubmissionFailure(pool, attempt, error, false);
+		await recordSubmissionFailure(pool, attempt, error, claimed);
 		return;
 	}
 	const claim = await pool.query<{
@@ -118,11 +118,15 @@ async function submitAttempt(
 			await resolvePayoutAttempt(pool, claimedAttempt.id, options.outcome);
 		}
 	} catch (error) {
+		const definitiveRejection =
+			error instanceof ColumnApiError &&
+			error.status < 500 &&
+			error.status !== 408;
 		await recordSubmissionFailure(
 			pool,
 			claimedAttempt,
 			error,
-			providerRequestStarted,
+			claimed || (providerRequestStarted && !definitiveRejection),
 		);
 	}
 }
@@ -273,19 +277,18 @@ async function recordSubmissionFailure(
 	pool: Pool,
 	attempt: QueuedAttempt,
 	error: unknown,
-	providerRequestStarted: boolean,
+	outcomeUnknown: boolean,
 ): Promise<void> {
 	const message =
 		error instanceof Error ? error.message : "Provider outcome is unknown.";
-	const unknown = providerRequestStarted && !(error instanceof ColumnApiError);
 	await pool.query(
 		`UPDATE payout_attempts SET status = $2, error_message = $3,
 		 unknown_since = CASE WHEN $2 = 'unknown' THEN COALESCE(unknown_since, now()) ELSE unknown_since END,
 		 updated_at = now()
 		 WHERE id = $1`,
-		[attempt.id, unknown ? "unknown" : "failed", message],
+		[attempt.id, outcomeUnknown ? "unknown" : "failed", message],
 	);
-	if (!unknown) {
+	if (!outcomeUnknown) {
 		await pool.query("UPDATE obligations SET status = 'due' WHERE id = $1", [
 			attempt.obligation_id,
 		]);
@@ -327,7 +330,7 @@ async function recordPayoutSubmission(
 		await client.query(
 			`UPDATE payout_attempts
 			 SET status = 'submitted', provider_status = $3,
-			     provider_transfer_id = $2, updated_at = now()
+			     provider_transfer_id = $2, error_message = NULL, updated_at = now()
 			 WHERE id = $1 AND status = 'submitting'`,
 			[attempt.id, transferId, providerStatus],
 		);
