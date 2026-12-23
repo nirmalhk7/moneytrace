@@ -100,7 +100,7 @@ export async function getReconciliation(
 	}[];
 	findings: ReturnType<typeof reconcileSettlement>;
 }> {
-	const [reports, rows, expected, transactions] = await Promise.all([
+	const [reports, rows, expected] = await Promise.all([
 		pool.query<{ report_id: string; row_count: number }>(
 			`SELECT report_id, count(*)::int AS row_count FROM settlement_reports
 			 WHERE ($1::text IS NULL OR report_id = $1)
@@ -147,17 +147,6 @@ export async function getReconciliation(
 			 WHERE pa.provider_transfer_id IS NOT NULL
 			   AND pa.status IN ('initiated', 'submitted', 'settled', 'completed', 'returned')`,
 		),
-		pool.query<{
-			transfer_id: string | null;
-			transaction_type: string;
-			amount_minor: string;
-		}>(
-			`SELECT transfer_id, transaction_type, amount_minor::text
-			 FROM settlement_reports
-			 WHERE ($1::text IS NULL OR report_id = $1)
-			 ORDER BY report_id, row_number`,
-			[reportId ?? null],
-		),
 	]);
 
 	const expectedTransfers: ExpectedTransfer[] = expected.rows.map((row) => ({
@@ -172,7 +161,8 @@ export async function getReconciliation(
 		settlementLedgerEntryPresent: row.settlement_ledger_entry_present,
 		returnLedgerEntryPresent: row.return_ledger_entry_present,
 	}));
-	const reportTransactions: ReportTransaction[] = transactions.rows
+	// Classify the same report rows returned to the reviewer.
+	const reportTransactions: ReportTransaction[] = rows.rows
 		.filter(
 			(row): row is typeof row & { transfer_id: string } =>
 				typeof row.transfer_id === "string",
