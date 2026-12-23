@@ -34,6 +34,12 @@ function App() {
 		try {
 			const data = await request<Overview>("/api/overview");
 			setOverview(data);
+			const due = new Set(
+				data.obligations
+					.filter(({ status }) => status === "due")
+					.map(({ id }) => id),
+			);
+			setSelected((current) => current.filter((id) => due.has(id)));
 			setLoadError("");
 			setMappingDrafts((current) =>
 				Object.fromEntries(

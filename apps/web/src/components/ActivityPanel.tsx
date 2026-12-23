@@ -14,6 +14,9 @@ export function ActivityPanel({
 	busy: boolean;
 	onSync: (batchId: string) => void;
 }) {
+	const visibleBatches = batches.filter(
+		(batch, index) => index < 5 || (bankMode === "column" && batch.canSync),
+	);
 	return (
 		<article className="panel activity-panel" id="activity">
 			<div className="panel-heading">
@@ -22,11 +25,11 @@ export function ActivityPanel({
 					<h2>Recent payout activity</h2>
 					<p>Every attempt keeps its own status and provider reference.</p>
 				</div>
-				<span className="activity-count">{batches.length}</span>
+				<span className="activity-count">{visibleBatches.length}</span>
 			</div>
 			{batches.length ? (
 				<div className="activity-list">
-					{batches.slice(0, 5).map((batch) => (
+					{visibleBatches.map((batch) => (
 						<div className="activity-item" key={batch.id}>
 							<span className={`activity-icon ${activityTone(batch.status)}`}>
 								{activityGlyph(batch.status)}
@@ -52,7 +55,7 @@ export function ActivityPanel({
 							<div className="activity-side">
 								<strong>{batchAmount(batch)}</strong>
 								<StatusPill status={batch.status} />
-								{bankMode === "column" && batch.status === "processing" && (
+								{bankMode === "column" && batch.canSync && (
 									<button
 										type="button"
 										className="link-button"

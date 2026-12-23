@@ -89,4 +89,38 @@ describe("Money Trace HTTP API", () => {
 		});
 		expect(refreshed.json().batches[0].status).toBe("completed");
 	});
+
+	it("keeps older drafts in the overview after more than twelve newer jobs", async () => {
+		const create = (title: string) =>
+			app.inject({
+				method: "POST",
+				url: "/api/jobs",
+				payload: {
+					title,
+					gross: "1.00",
+					platformFee: "0",
+					allocations: [{ contractorId: "contractor_mara", amount: "1.00" }],
+				},
+			});
+		const oldest = await create("Older unapproved job");
+		for (let index = 0; index < 13; index += 1) {
+			const current = await create(`Newer fixture ${index + 1}`);
+			expect(current.statusCode).toBe(201);
+			const approved = await app.inject({
+				method: "POST",
+				url: `/api/jobs/${current.json().id}/approve`,
+			});
+			expect(approved.statusCode).toBe(200);
+		}
+
+		const response = await app.inject({ method: "GET", url: "/api/overview" });
+		const jobs = response.json().jobs as { id: string; status: string }[];
+		expect(jobs).toContainEqual(
+			expect.objectContaining({
+				id: oldest.json().id,
+				status: "draft",
+			}),
+		);
+		expect(jobs.filter((job) => job.status === "approved")).toHaveLength(12);
+	});
 });

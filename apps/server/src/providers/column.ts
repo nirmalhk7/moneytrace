@@ -15,7 +15,14 @@ export interface ColumnTransfer {
 	returnCode?: string | null;
 }
 
-export class ColumnApiError extends Error {}
+export class ColumnApiError extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+	) {
+		super(message);
+	}
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -85,6 +92,7 @@ export async function createAchTransfer(
 				payload,
 				`Column rejected the ACH transfer (${response.status}).`,
 			),
+			response.status,
 		);
 	}
 
@@ -113,6 +121,7 @@ export async function getAchTransfer(
 				payload,
 				`Column rejected the transfer lookup (${response.status}).`,
 			),
+			response.status,
 		);
 	}
 

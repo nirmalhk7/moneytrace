@@ -24,6 +24,20 @@ export async function importSettlementReport(
 	let importedRows = 0;
 	try {
 		await client.query("BEGIN");
+		await client.query(
+			"SELECT pg_advisory_xact_lock(hashtext('money-trace:report-import'), hashtext($1))",
+			[reportId],
+		);
+		const existing = await client.query<{ row_count: number }>(
+			"SELECT count(*)::int AS row_count FROM settlement_reports WHERE report_id = $1",
+			[reportId],
+		);
+		const existingCount = existing.rows[0]?.row_count ?? 0;
+		if (existingCount > 0 && existingCount !== rows.length) {
+			throw new Error(
+				"Settlement report ID already exists with different row data.",
+			);
+		}
 		for (const [index, row] of rows.entries()) {
 			const rowNumber = index + 1;
 			const payload = JSON.stringify(row);
