@@ -202,7 +202,8 @@ async function applyEvent(
 		return { disposition: "review", reason: "Missing transfer ID." };
 	const disputed = await client.query(
 		`SELECT 1 FROM column_event_inbox WHERE transfer_id=$1 AND disputed=true
-	 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1 LIMIT 1`,
+	 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1
+	 UNION ALL SELECT 1 FROM column_evidence_lookup_reviews WHERE transfer_id=$1 LIMIT 1`,
 		[transferId],
 	);
 	if (disputed.rowCount)

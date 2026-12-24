@@ -6,6 +6,9 @@ import { migrate } from "../src/database/migrate";
 import { approveJob, createDraftJob } from "../src/jobs/store";
 import { createPayoutBatch } from "../src/payouts/store";
 import { submitPayoutBatch } from "../src/payouts/submissions";
+import { syncPayoutBatch } from "../src/payouts/sync";
+import { repairSettledPayoutLedger } from "../src/reconciliation/repairs";
+import { importSettlementReport } from "../src/reconciliation/store";
 import { createIsolatedTestPool } from "./test-pool";
 
 const secret = "test-webhook-secret-not-real";
@@ -199,6 +202,38 @@ describe("signed Column webhook boundary", () => {
 				created_at: "2026-12-21T12:00:00Z",
 			};
 			expect((await send(returned)).json().disposition).toBe("review");
+			await importSettlementReport(pool, "report_waiting", [
+				{
+					effective_at: "2026-12-20T12:00:00Z",
+					bank_account_id: "bacc_test",
+					transaction_id: "acht_webhook",
+					transaction_type: "ach.outgoing_transfer.settled",
+					currency: "USD",
+					available_amount: "-9000",
+				},
+			]);
+			await expect(
+				repairSettledPayoutLedger(
+					pool,
+					"report_waiting",
+					1,
+					"bacc_test",
+					"column",
+				),
+			).rejects.toThrow("requires manual review");
+			const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+				Response.json({
+					id: "acht_webhook",
+					bank_account_id: "bacc_test",
+					amount: 9000,
+					type: "CREDIT",
+					currency_code: "USD",
+					status: "settled",
+				}),
+			);
+			await expect(
+				syncPayoutBatch(pool, batchId, { apiKey: "test_key", fetcher }),
+			).rejects.toThrow("requires manual review");
 			expect(
 				(
 					await pool.query<{ status: string }>(
@@ -299,6 +334,168 @@ describe("signed Column webhook boundary", () => {
 			await expect(createPayoutBatch(pool, [obligationId])).rejects.toThrow(
 				"Event evidence requires review",
 			);
+		} finally {
+			await app.close();
+		}
+	});
+
+	it("does not submit a queued replacement after conflicting return evidence", async () => {
+		const app = buildApp(pool, config);
+		const send = (payload: object) => {
+			const raw = JSON.stringify(payload);
+			return app.inject({
+				method: "POST",
+				url: "/api/column/webhook",
+				headers: headers(raw),
+				payload: raw,
+			});
+		};
+		try {
+			await send(event("evt_original_settled", "settled"));
+			await send(
+				event("evt_original_returned", "returned", {
+					return_details: [{ return_code: "R02" }],
+				}),
+			);
+			const replacement = await createPayoutBatch(pool, [obligationId]);
+			await send(
+				event("evt_original_returned", "returned", {
+					return_details: [{ return_code: "R06" }],
+				}),
+			);
+			const fetcher = vi.fn<typeof fetch>();
+			await submitPayoutBatch(pool, replacement.id, {
+				mode: "column",
+				columnApiKey: "test_key",
+				columnBankAccountId: "bacc_test",
+				fetcher,
+			});
+			expect(fetcher).not.toHaveBeenCalled();
+			const attempt = await pool.query(
+				"SELECT status, error_message FROM payout_attempts WHERE id=$1",
+				[replacement.attempts[0]?.id],
+			);
+			expect(attempt.rows[0]).toEqual({
+				status: "queued",
+				error_message: "Event evidence requires review before submission.",
+			});
+			const obligation = await pool.query(
+				"SELECT status FROM obligations WHERE id=$1",
+				[obligationId],
+			);
+			expect(obligation.rows[0]?.status).toBe("in_progress");
+		} finally {
+			await app.close();
+		}
+	});
+
+	it("serializes submission against concurrent review evidence", async () => {
+		const app = buildApp(pool, config);
+		const send = (payload: object) => {
+			const raw = JSON.stringify(payload);
+			return app.inject({
+				method: "POST",
+				url: "/api/column/webhook",
+				headers: headers(raw),
+				payload: raw,
+			});
+		};
+		const client = await pool.connect();
+		try {
+			await send(event("evt_first_settlement", "settled"));
+			await send(
+				event("evt_first_return", "returned", {
+					return_details: [{ return_code: "R02" }],
+				}),
+			);
+			await send(event("evt_pending_review", "initiated"));
+			const replacement = await createPayoutBatch(pool, [obligationId]);
+			await client.query("BEGIN");
+			await client.query("SELECT id FROM obligations WHERE id=$1 FOR UPDATE", [
+				obligationId,
+			]);
+			await client.query(
+				"UPDATE column_event_inbox SET disposition='review' WHERE event_id='evt_pending_review'",
+			);
+			const fetcher = vi.fn<typeof fetch>();
+			const submit = submitPayoutBatch(pool, replacement.id, {
+				mode: "column",
+				columnApiKey: "test_key",
+				columnBankAccountId: "bacc_test",
+				fetcher,
+			});
+			await client.query("COMMIT");
+			await submit;
+			expect(fetcher).not.toHaveBeenCalled();
+			expect(
+				(
+					await pool.query("SELECT status FROM payout_attempts WHERE id=$1", [
+						replacement.attempts[0]?.id,
+					])
+				).rows[0]?.status,
+			).toBe("queued");
+		} finally {
+			client.release();
+			await app.close();
+		}
+	});
+
+	it("records an already-started payout and preserves later dispute evidence", async () => {
+		const app = buildApp(pool, config);
+		const send = (payload: object) => {
+			const raw = JSON.stringify(payload);
+			return app.inject({
+				method: "POST",
+				url: "/api/column/webhook",
+				headers: headers(raw),
+				payload: raw,
+			});
+		};
+		try {
+			await send(event("evt_old_settled", "settled"));
+			await send(
+				event("evt_old_return", "returned", {
+					return_details: [{ return_code: "R02" }],
+				}),
+			);
+			const replacement = await createPayoutBatch(pool, [obligationId]);
+			let started = () => {};
+			let release: (response: Response) => void = () => {};
+			const called = new Promise<void>((resolve) => {
+				started = resolve;
+			});
+			const response = new Promise<Response>((resolve) => {
+				release = resolve;
+			});
+			const fetcher = vi.fn<typeof fetch>(() => {
+				started();
+				return response;
+			});
+			const submit = submitPayoutBatch(pool, replacement.id, {
+				mode: "column",
+				columnApiKey: "test_key",
+				columnBankAccountId: "bacc_test",
+				fetcher,
+			});
+			await called;
+			expect(
+				(await send(event("evt_old_dispute", "return_contested"))).json()
+					.disposition,
+			).toBe("review");
+			release(Response.json({ id: "acht_replacement", status: "initiated" }));
+			await submit;
+			expect(fetcher).toHaveBeenCalledOnce();
+			expect(
+				(
+					await pool.query(
+						"SELECT status, provider_transfer_id FROM payout_attempts WHERE id=$1",
+						[replacement.attempts[0]?.id],
+					)
+				).rows[0],
+			).toEqual({
+				status: "submitted",
+				provider_transfer_id: "acht_replacement",
+			});
 		} finally {
 			await app.close();
 		}

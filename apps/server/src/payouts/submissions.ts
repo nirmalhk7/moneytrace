@@ -116,9 +116,43 @@ async function submitAttempt(
 	};
 	let providerRequestStarted = false;
 	try {
-		const transfer = await createTransfer(claimedAttempt, options, () => {
-			providerRequestStarted = true;
-		});
+		// Hold the obligation lock until the provider call has actually started.
+		// Event intake takes this same lock before committing review evidence.
+		const client = await pool.connect();
+		let pending: Promise<{ id: string; status: string }> | undefined;
+		try {
+			await client.query("BEGIN");
+			await client.query("SELECT id FROM obligations WHERE id=$1 FOR UPDATE", [
+				attempt.obligation_id,
+			]);
+			const review = await client.query(
+				`SELECT 1 FROM payout_attempts pa WHERE pa.obligation_id=$1 AND (
+				 EXISTS (SELECT 1 FROM column_event_inbox ce WHERE ce.transfer_id=pa.provider_transfer_id AND (ce.disputed=true OR (ce.disposition='review' AND ce.event_type LIKE 'ach.outgoing_transfer.%')))
+				 OR EXISTS (SELECT 1 FROM column_event_conflicts cc WHERE cc.transfer_id=pa.provider_transfer_id)
+				 OR EXISTS (SELECT 1 FROM column_evidence_lookup_reviews lr WHERE lr.transfer_id=pa.provider_transfer_id)) LIMIT 1`,
+				[attempt.obligation_id],
+			);
+			if (review.rowCount) {
+				await client.query(
+					"UPDATE payout_attempts SET status=$3, error_message='Event evidence requires review before submission.', submission_claim_id=NULL, updated_at=now() WHERE id=$1 AND status='submitting' AND submission_claim_id=$2",
+					[attempt.id, claimId, requestStatus],
+				);
+				await client.query("COMMIT");
+				return;
+			}
+			pending = createTransfer(claimedAttempt, options, () => {
+				providerRequestStarted = true;
+			});
+			// Observe a fast rejection while COMMIT is in flight.
+			pending.catch(() => {});
+			await client.query("COMMIT");
+		} catch (error) {
+			await client.query("ROLLBACK");
+			throw error;
+		} finally {
+			client.release();
+		}
+		const transfer = await pending;
 		const recorded = await recordPayoutSubmission(
 			pool,
 			claimedAttempt,

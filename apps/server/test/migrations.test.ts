@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { migrate } from "../src/database/migrate";
 import { createIsolatedTestPool } from "./test-pool";
@@ -49,7 +49,7 @@ describe("database migrations", () => {
 			contractor_count: "3",
 			opening_cash: "1000000",
 			opening_unallocated: "1000000",
-			migration_count: "7",
+			migration_count: "8",
 			provider_status_column: "1",
 			provider_request_column: "1",
 		});
@@ -62,7 +62,7 @@ describe("database migrations", () => {
 			const result = await isolated.pool.query<{ count: string }>(
 				"SELECT count(*)::text AS count FROM schema_migrations",
 			);
-			expect(result.rows[0]?.count).toBe("7");
+			expect(result.rows[0]?.count).toBe("8");
 		} finally {
 			await isolated.cleanup();
 		}

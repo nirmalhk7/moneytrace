@@ -101,8 +101,9 @@ async function syncAttempt(
 		const current = await client.query<{
 			status: string;
 			provider_mode: string;
+			obligation_id: string;
 		}>(
-			"SELECT status, provider_mode FROM payout_attempts WHERE id=$1 FOR UPDATE",
+			"SELECT status, provider_mode, obligation_id FROM payout_attempts WHERE id=$1 FOR UPDATE",
 			[attempt.id],
 		);
 		const row = current.rows[0];
@@ -110,6 +111,18 @@ async function syncAttempt(
 			throw new Error(
 				"Payout provider mode does not match; inspect the original attempt manually.",
 			);
+		await client.query("SELECT id FROM obligations WHERE id=$1 FOR UPDATE", [
+			row.obligation_id,
+		]);
+		const review = await client.query(
+			`SELECT 1 FROM column_event_inbox WHERE transfer_id=$1 AND
+		 (disputed=true OR (disposition='review' AND event_type LIKE 'ach.outgoing_transfer.%'))
+		 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1
+		 UNION ALL SELECT 1 FROM column_evidence_lookup_reviews WHERE transfer_id=$1 LIMIT 1`,
+			[attempt.provider_transfer_id],
+		);
+		if (review.rowCount)
+			throw new Error("Event evidence requires manual review before sync.");
 		if (row.status === "returned") {
 			await client.query("COMMIT");
 			return "pending";

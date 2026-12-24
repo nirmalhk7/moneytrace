@@ -140,7 +140,8 @@ export async function createPayoutBatch(
 			`SELECT 1 FROM payout_attempts pa
 		 WHERE pa.obligation_id = ANY($1::uuid[]) AND (
 		 EXISTS (SELECT 1 FROM column_event_inbox ce WHERE ce.transfer_id=pa.provider_transfer_id AND (ce.disputed=true OR (ce.disposition='review' AND ce.event_type LIKE 'ach.outgoing_transfer.%')))
-		 OR EXISTS (SELECT 1 FROM column_event_conflicts cc WHERE cc.transfer_id=pa.provider_transfer_id)) LIMIT 1`,
+		 OR EXISTS (SELECT 1 FROM column_event_conflicts cc WHERE cc.transfer_id=pa.provider_transfer_id)
+		 OR EXISTS (SELECT 1 FROM column_evidence_lookup_reviews lr WHERE lr.transfer_id=pa.provider_transfer_id)) LIMIT 1`,
 			[obligationIds],
 		);
 		if (disputed.rowCount)
@@ -249,7 +250,8 @@ export async function resolvePayoutAttemptInTransaction(
 	if (row.provider_transfer_id) {
 		const disputed = await client.query(
 			`SELECT 1 FROM column_event_inbox WHERE transfer_id=$1 AND disputed=true
-		 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1 LIMIT 1`,
+		 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1
+		 UNION ALL SELECT 1 FROM column_evidence_lookup_reviews WHERE transfer_id=$1 LIMIT 1`,
 			[row.provider_transfer_id],
 		);
 		if (disputed.rowCount)

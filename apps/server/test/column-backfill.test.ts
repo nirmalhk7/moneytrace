@@ -3,11 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import {
 	advanceColumnBackfill,
+	getColumnBackfill,
 	startColumnBackfill,
 } from "../src/column-events/backfill";
+import { ingestColumnEvent } from "../src/column-events/inbox";
+import {
+	advanceLookup,
+	getLookup,
+	startLookup,
+} from "../src/column-events/lookups";
 import { migrate } from "../src/database/migrate";
 import { approveJob, createDraftJob } from "../src/jobs/store";
-import { createPayoutBatch } from "../src/payouts/store";
+import { createPayoutBatch, resolvePayoutAttempt } from "../src/payouts/store";
 import { submitPayoutBatch } from "../src/payouts/submissions";
 import { createIsolatedTestPool } from "./test-pool";
 
@@ -73,6 +80,219 @@ describe("sandbox event backfill", () => {
 	});
 	afterEach(async () => {
 		await cleanup();
+	});
+
+	it("shows NOC codes and return codes for operator review without exposing account details", async () => {
+		const noc = event("evt_noc", "noc", "2026-12-20T12:00:00Z");
+		const payload = {
+			...noc,
+			data: {
+				...noc.data,
+				notification_of_changes: {
+					change_code: "C01",
+					account_number: "sensitive",
+				},
+				return_details: [{ return_code: "R02" }],
+			},
+		};
+		await ingestColumnEvent(
+			pool,
+			Buffer.from(JSON.stringify(payload)),
+			"backfill",
+		);
+		const run = await startColumnBackfill(pool, range, "test_key");
+		const state = await getColumnBackfill(pool, run.id, "test_key");
+		expect(state.events[0]).toMatchObject({
+			type: "ach.outgoing_transfer.noc",
+			disposition: "review",
+			nocChangeCode: "C01",
+			returnCodes: ["R02"],
+		});
+		expect(JSON.stringify(state)).not.toContain("sensitive");
+	});
+
+	it("retains return evidence without posting and persists only the matching transfer", async () => {
+		const run = await startLookup(
+			pool,
+			{ kind: "returns", ...range },
+			"test_key",
+		);
+		const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+			Response.json({
+				ach_returns: [
+					{
+						ach_transfer_id: range.transferId,
+						created_at: "2026-12-20T12:00:00Z",
+						status: "DISHONORED",
+						details: [{ return_code: "R02" }],
+					},
+					{
+						ach_transfer_id: "acht_other",
+						created_at: "2026-12-19T12:00:00Z",
+						status: "COMPLETED",
+						details: [],
+					},
+				],
+				has_more: false,
+			}),
+		);
+		const first = await advanceLookup(pool, run.id, "test_key", fetcher);
+		expect(first.state).toBe("complete");
+		expect(first.evidence[0]?.observed).toHaveLength(1);
+		expect((await getLookup(pool, run.id, "test_key")).pages).toBe(1);
+		expect(
+			(
+				await pool.query("SELECT status FROM payout_attempts WHERE id=$1", [
+					attemptId,
+				])
+			).rows[0]?.status,
+		).toBe("submitted");
+	});
+
+	it("refuses a different sandbox key before any evidence request", async () => {
+		await expect(
+			startColumnBackfill(pool, range, "test_other"),
+		).rejects.toThrow("matching sandbox credential");
+		await expect(
+			startLookup(pool, { kind: "returns", ...range }, "test_other"),
+		).rejects.toThrow("matching sandbox credential");
+	});
+
+	it("quarantines a queued replacement when return lookup finds a dispute", async () => {
+		await resolvePayoutAttempt(
+			pool,
+			attemptId,
+			"settled",
+			undefined,
+			true,
+			"column",
+		);
+		await resolvePayoutAttempt(
+			pool,
+			attemptId,
+			"returned",
+			"R02",
+			true,
+			"column",
+		);
+		const obligation = await pool.query<{ obligation_id: string }>(
+			"SELECT obligation_id FROM payout_attempts WHERE id=$1",
+			[attemptId],
+		);
+		const replacement = await createPayoutBatch(pool, [
+			obligation.rows[0]?.obligation_id ?? "",
+		]);
+		const run = await startLookup(
+			pool,
+			{ kind: "returns", ...range },
+			"test_key",
+		);
+		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+			Response.json({
+				ach_returns: [
+					{
+						ach_transfer_id: range.transferId,
+						created_at: "2026-12-20T12:00:00Z",
+						status: "CONTESTED",
+						details: [{ return_code: "R02" }],
+					},
+				],
+				has_more: false,
+			}),
+		);
+		const evidence = await advanceLookup(pool, run.id, "test_key", fetcher);
+		expect(evidence.reviewReason).toContain("manual review");
+		const payout = vi.fn<typeof fetch>();
+		await submitPayoutBatch(pool, replacement.id, {
+			mode: "column",
+			columnApiKey: "test_key",
+			columnBankAccountId: "bacc_test",
+			fetcher: payout,
+		});
+		expect(payout).not.toHaveBeenCalled();
+		expect(
+			(
+				await pool.query("SELECT status FROM payout_attempts WHERE id=$1", [
+					replacement.attempts[0]?.id,
+				])
+			).rows[0]?.status,
+		).toBe("queued");
+	});
+
+	it("keeps delivery history uncertain when the provider omits pagination evidence", async () => {
+		await ingestColumnEvent(
+			pool,
+			Buffer.from(
+				JSON.stringify(
+					event("evt_delivery", "initiated", "2026-12-20T12:00:00Z"),
+				),
+			),
+			"backfill",
+		);
+		const run = await startLookup(
+			pool,
+			{
+				kind: "deliveries",
+				transferId: range.transferId,
+				eventId: "evt_delivery",
+			},
+			"test_key",
+		);
+		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+			Response.json({
+				webhook_deliveries: [
+					{
+						event: { id: "evt_delivery" },
+						status: "SUCCEEDED",
+						scheduled_at: "2026-12-20T12:01:00Z",
+					},
+				],
+			}),
+		);
+		const result = await advanceLookup(pool, run.id, "test_key", fetcher);
+		expect(result.state).toBe("uncertain");
+		expect(result.evidence[0]?.observed).toHaveLength(1);
+		expect(String(fetcher.mock.calls[0]?.[0])).toContain(
+			"/webhook-deliveries/event/evt_delivery",
+		);
+		await expect(
+			advanceLookup(pool, run.id, "test_other", fetcher),
+		).rejects.toThrow();
+		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
+	it("exposes a saved return lookup through the local API", async () => {
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValue(Response.json({ ach_returns: [], has_more: false }));
+		const app = buildApp(pool, {
+			bankMode: "column",
+			columnApiKey: "test_key",
+			columnFetcher: fetcher,
+		});
+		try {
+			const started = await app.inject({
+				method: "POST",
+				url: "/api/column/lookups",
+				payload: { kind: "returns", ...range },
+			});
+			expect(started.statusCode).toBe(201);
+			const id = started.json().id;
+			const fetched = await app.inject({
+				method: "POST",
+				url: `/api/column/lookups/${id}/advance`,
+			});
+			expect(fetched.statusCode).toBe(200);
+			expect(fetched.json()).toMatchObject({ state: "complete", pages: 1 });
+			const saved = await app.inject({
+				method: "GET",
+				url: `/api/column/lookups/${id}`,
+			});
+			expect(saved.json()).toMatchObject({ id, state: "complete", pages: 1 });
+			expect(fetcher).toHaveBeenCalledOnce();
+		} finally {
+			await app.close();
+		}
 	});
 
 	it("resumes pages through the API and handles a return before older settlement", async () => {

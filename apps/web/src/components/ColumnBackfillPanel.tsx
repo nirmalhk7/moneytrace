@@ -15,6 +15,8 @@ type Backfill = {
 		disposition: string;
 		reason: string | null;
 		disputed: boolean;
+		nocChangeCode: string | null;
+		returnCodes: string[];
 	}>;
 };
 export function ColumnBackfillPanel() {
@@ -157,6 +159,10 @@ export function ColumnBackfillPanel() {
 								{event.type} · {event.disposition}
 								{event.disputed ? " · conflicting ID" : ""}
 								{event.reason ? ` · ${event.reason}` : ""}
+								{event.nocChangeCode ? ` · NOC ${event.nocChangeCode}` : ""}
+								{event.returnCodes?.length
+									? ` · ${event.returnCodes.join(", ")}`
+									: ""}
 							</li>
 						))}
 					</ul>

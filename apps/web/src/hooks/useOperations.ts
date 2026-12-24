@@ -71,7 +71,7 @@ export function useOperations({
 				}),
 			});
 			setSelected([]);
-		}, "Payout batch submitted.");
+		}, "Payout batch created. Check each attempt for its current state.");
 	}
 
 	async function retryPayout(obligationId: string): Promise<void> {
@@ -79,7 +79,7 @@ export function useOperations({
 			await request(`/api/obligations/${obligationId}/retry`, {
 				method: "POST",
 			});
-		}, "New payout attempt submitted.");
+		}, "New payout attempt created. Check its current state.");
 	}
 
 	async function recoverPayout(attemptId: string): Promise<void> {

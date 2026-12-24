@@ -11,6 +11,7 @@ import {
 	ingestColumnEvent,
 	verifyColumnSignature,
 } from "./inbox";
+import { advanceLookup, getLookup, startLookup } from "./lookups";
 
 export function registerColumnWebhook(
 	app: FastifyInstance,
@@ -79,6 +80,37 @@ export function registerColumnWebhook(
 		);
 		return reply.status(201).send(run);
 	});
+	app.post("/api/column/lookups", async (request, reply) => {
+		if (config.bankMode !== "column")
+			throw new Error("Column lookups require sandbox mode.");
+		assertSandboxKey(config.columnApiKey);
+		return reply
+			.status(201)
+			.send(await startLookup(pool, request.body, config.columnApiKey));
+	});
+	app.get<{ Params: { runId: string } }>(
+		"/api/column/lookups/:runId",
+		async (request) => {
+			if (config.bankMode !== "column")
+				throw new Error("Column lookups require sandbox mode.");
+			assertSandboxKey(config.columnApiKey);
+			return getLookup(pool, request.params.runId, config.columnApiKey);
+		},
+	);
+	app.post<{ Params: { runId: string } }>(
+		"/api/column/lookups/:runId/advance",
+		async (request) => {
+			if (config.bankMode !== "column")
+				throw new Error("Column lookups require sandbox mode.");
+			assertSandboxKey(config.columnApiKey);
+			return advanceLookup(
+				pool,
+				request.params.runId,
+				config.columnApiKey,
+				config.columnFetcher,
+			);
+		},
+	);
 	app.post<{ Params: { runId: string } }>(
 		"/api/column/backfills/:runId/advance",
 		async (request) => {

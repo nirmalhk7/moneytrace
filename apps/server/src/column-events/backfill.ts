@@ -30,12 +30,12 @@ export async function startColumnBackfill(
 	if (Date.parse(parsed.from) > Date.parse(parsed.to))
 		throw new Error("Backfill time range is invalid.");
 	const known = await pool.query(
-		"SELECT id FROM payout_attempts WHERE provider_transfer_id = $1 AND provider_mode = 'column' AND provider_request IS NOT NULL",
-		[parsed.transferId],
+		"SELECT id FROM payout_attempts WHERE provider_transfer_id = $1 AND provider_mode = 'column' AND provider_request IS NOT NULL AND provider_key_fingerprint=$2",
+		[parsed.transferId, fingerprint(apiKey)],
 	);
 	if (!known.rowCount)
 		throw new Error(
-			"A known Column payout with an immutable request is required.",
+			"A known Column payout with matching sandbox credential and immutable request is required.",
 		);
 	const id = randomUUID();
 	await pool.query(
@@ -61,7 +61,9 @@ export async function getColumnBackfill(
 	const row = run.rows[0];
 	if (!row) throw new Error("Backfill not found for this sandbox key.");
 	const events = await pool.query(
-		`SELECT event_id AS id, event_type AS type, created_at AS "createdAt", source, disposition, reason, disputed
+		`SELECT event_id AS id, event_type AS type, created_at AS "createdAt", source, disposition, reason, disputed,
+		 payload #>> '{data,notification_of_changes,change_code}' AS "nocChangeCode",
+		 jsonb_path_query_array(payload, '$.data.return_details[*].return_code') AS "returnCodes"
 	 FROM column_event_inbox WHERE transfer_id=$1 ORDER BY created_at DESC, event_id DESC LIMIT 100`,
 		[row.transferId],
 	);

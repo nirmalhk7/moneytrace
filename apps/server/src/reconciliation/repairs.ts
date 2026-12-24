@@ -52,12 +52,16 @@ export async function repairSettledPayoutLedger(
 			);
 		}
 		const disputed = await client.query(
-			`SELECT 1 FROM column_event_inbox WHERE transfer_id=$1 AND disputed=true
-		 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1 LIMIT 1`,
+			`SELECT 1 FROM column_event_inbox WHERE transfer_id=$1 AND
+		 (disputed=true OR (disposition='review' AND event_type LIKE 'ach.outgoing_transfer.%'))
+		 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1
+		 UNION ALL SELECT 1 FROM column_evidence_lookup_reviews WHERE transfer_id=$1 LIMIT 1`,
 			[row.transfer_id],
 		);
 		if (disputed.rowCount)
-			throw new Error("Conflicting event evidence requires manual review.");
+			throw new Error(
+				"Event evidence requires manual review before ledger repair.",
+			);
 
 		const duplicateRows = await client.query<{ count: string }>(
 			`SELECT count(*)::text AS count FROM settlement_reports

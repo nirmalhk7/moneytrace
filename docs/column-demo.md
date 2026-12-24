@@ -100,7 +100,7 @@ below were checked December 24, 2026.
 | [ACH states](https://docs.column.com/ach/notifications-and-states), [transfer object](https://docs.column.com/api/ach-transfer/ach-transfer-object) and [events](https://docs.column.com/working-with-the-api/events-and-webhooks/) | Used and tested offline. Synthetic outgoing credit settlement and R02 return payloads, delayed delivery, duplicate event IDs, and bank-account and transfer references. |
 | [Reporting](https://docs.column.com/guides/reporting/) | Used and tested offline. USD `bank_account_transaction` JSON with signed `available_amount`, bank account, transaction ID/type, and effective time. |
 | [Idempotency](https://docs.column.com/working-with-the-api/idempotency/) | Existing replay recovery reuses the request key. The incident suite also exercises that flow. Provider-side behavior was not exercised for this change. |
-| [List events](https://docs.column.com/api/events/list-all-events) and [List webhook events](https://docs.column.com/api/events/list-all-webhook-events) | Sandbox-key-guarded event backfill pages a fixed window for one payout with a durable cursor. Pagination is mocked in tests; authenticated provider behavior and completeness remain unverified. Webhook-event-only and delivery-history fetching are not implemented. |
+| [List events](https://docs.column.com/api/events/list-all-events) and [List webhook events](https://docs.column.com/api/events/list-all-webhook-events) | Sandbox-key-guarded event backfill pages a fixed window for one payout with a durable cursor. Pagination is mocked in tests; authenticated provider behavior and completeness remain unverified. A webhook-event-only backfill is not implemented. |
 | [ACH returns](https://docs.column.com/api/ach-transfer/list-all-ach-returns/), [balance history](https://docs.column.com/api/bank-account/get-bank-account-summary-history), and [statements](https://docs.column.com/guides/statements/) | Documented independent sources for resolving difficult cases. This payout-level demo uses the more direct transaction report and event evidence. |
 | [Sandbox](https://docs.column.com/guides/sandbox-and-testing/) | Documented isolated `test_` keys, settlement simulation, and four simulated return codes. No authenticated run. For later testing, model forced settlement and R02 as separate sandbox transfers. Pricing, eligibility, and quotas remain unverified. |
 
@@ -136,9 +136,9 @@ older batch can be synced by its saved batch ID.
 | [Entities](https://docs.column.com/data-models/entity/), [accounts](https://docs.column.com/data-models/account/) and [counterparties](https://docs.column.com/data-models/counterparty/) | Existing payout setup accepts IDs. There is no automated read-only preflight or simulated entity and account provisioning. Sandbox documentation describes auto-verification; access, quotas and pricing remain unverified. |
 | [Two-legged ACH](https://docs.column.com/guides/two-legged-transactions/) | Failure Lab runs an isolated PostgreSQL replay: pending and returned funding cannot approve the job, while matched settlement permits a replay payout. Journals and balance checkpoints are saved as evidence; no provider request occurs. Pricing and eligibility unknown. |
 | [Book transfers and holds](https://docs.column.com/guides/book-transfers-and-holds/) | Failure Lab writes separate available, holding and reserve journal lines in isolated replay schemas, demonstrating hold, cancellation and full clear. No Column request occurs. Incoming external ACH debits can draw held funds. Pricing and eligibility unknown. |
-| [Events, webhook signatures and delivery history](https://docs.column.com/working-with-the-api/events-and-webhooks/) | Sandbox-only raw-body HMAC intake and paginated event backfill persist evidence and apply matching payout changes transactionally. Mocks cover duplicates, conflicts, ordering and crash retry. Provider signature encoding, delivery and authenticated pagination remain unverified; webhook delivery-history fetching is not implemented. |
-| [ACH returns](https://docs.column.com/api/ach-transfer/list-all-ach-returns/) | Offline replay and manual transfer sync; no authenticated return lookup, NOC or disputed-return workflow. |
-| [Transaction reports](https://docs.column.com/guides/reporting/) and [activities](https://docs.column.com/api/bank-account/list-bank-account-activities/) | JSON transaction report comparison covers selected available-balance evidence, not complete pagination, report completeness, timezone coverage, or all pending, locked and holding buckets. |
+| [Events, webhook signatures and delivery history](https://docs.column.com/working-with-the-api/events-and-webhooks/) | Sandbox-only raw-body intake and paginated event backfill persist evidence and apply matching payout changes transactionally. A read-only lookup saves one delivery-history response for a known event. Published delivery examples omit a usable delivery cursor and completeness flag, so absent evidence is explicitly uncertain. Authenticated behavior remains unverified. |
+| [ACH returns](https://docs.column.com/api/ach-transfer/list-all-ach-returns/) | Read-only lookup saves matching return observations for a known payout without changing the ledger. The published return object omits a return ID for the documented pagination cursor; more pages are marked uncertain. NOC and disputed-return evidence is quarantined for manual review; no provider dispute action or automatic beneficiary change is made. |
+| [Transaction reports](https://docs.column.com/guides/reporting/) and [activities](https://docs.column.com/api/bank-account/list-bank-account-activities/) | A local JSON report audit checks signed available, pending, locked and holding amounts against running balances and an explicit UTC-offset window. It cannot prove the file or its source is complete, resolve same-time ordering, or fetch paginated activities. Activity postings are distinct from report rows, may be rolled up, and are eventually consistent. |
 | [Simulation](https://docs.column.com/guides/sandbox-and-testing/) | Funding, settlement and selected return simulations are documented; none were executed against Column in this change. Access, pricing and quotas are unverified. |
 | [Wires](https://docs.column.com/domestic-wire/), [realtime payments](https://docs.column.com/realtime-payments/), [checks](https://docs.column.com/checks/), [cards](https://docs.column.com/card-issuing/), [loans](https://docs.column.com/loans/) and [local transfers](https://docs.column.com/local-transfers/) | Outside the contractor ACH workflow; availability, eligibility and pricing have not been verified. No provider behavior is claimed. |
 
@@ -159,6 +159,9 @@ journals commit together; repeated IDs with different payloads are recorded as
 disputed and block further payout action until manual investigation. Events
 held for review also block a new payout for the affected obligation. A
 conflict arriving after an earlier event was applied does not undo that journal.
+Immediately before a queued payout starts, submission holds the obligation
+lock and rechecks review evidence. Once a provider request has started, later
+evidence cannot recall it; the attempt remains reserved and must be reviewed.
 A return received before settlement is held for review and applied only when
 strictly earlier matched settlement evidence arrives. Other ambiguous states,
 NOCs and return disputes are stored for review without a financial posting.
@@ -170,3 +173,28 @@ is idempotent. A completed cursor means the requested API pages ended, not
 that the provider supplied all evidence. This local app has no operator
 authentication; do not expose these endpoints publicly. No authenticated
 Column webhook, backfill or settlement was exercised in this change.
+
+In Column mode, **Inspect returns and delivery attempts** creates a durable
+read-only lookup for a known payout and fetches the first provider page. Return
+lookup uses a fixed UTC window and retains only the selected transfer. Delivery
+lookup requires an event already associated with that transfer. Backfill review
+shows return codes and the NOC change code without beneficiary account details.
+Both lookups
+and event backfill require the original sandbox credential fingerprint; legacy
+attempts without one cannot use these paths. Any matching return lookup is
+conservatively quarantined for manual review before a new payout or automatic
+ledger resolution. The local UI displays the evidence but does not provide an
+authenticated review decision or a way to release this quarantine. The
+published return and delivery object examples omit the identifiers required by
+their documented cursor parameters, and the delivery example omits `has_more`;
+the run is uncertain when continuation or exhaustion cannot be established.
+Mocked tests exercise these contracts; no authenticated lookup was performed.
+
+Use **Check four balance buckets** with a JSON transaction report, account ID,
+trusted opening balances, and an explicit half-open timestamp window. Rows must
+be in chronological order and contain all four signed changes and balances.
+Equal timestamps, duplicate rows and inconsistent arithmetic are flagged. The
+report timezone determines the intended boundaries; enter those boundaries
+with the correct UTC offsets. This local arithmetic check cannot establish
+provider authenticity, report completeness, or the exact order of equal-time
+rows, and it does not compare pending, locked or holding balances to the ledger.

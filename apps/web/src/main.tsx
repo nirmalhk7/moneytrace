@@ -6,7 +6,9 @@ import "@radix-ui/themes/styles.css";
 import "./styles.css";
 import { ActionNotices } from "./components/ActionNotices";
 import { ActivityPanel } from "./components/ActivityPanel";
+import { BucketReportAudit } from "./components/BucketReportAudit";
 import { ColumnBackfillPanel } from "./components/ColumnBackfillPanel";
+import { ColumnEvidenceLookup } from "./components/ColumnEvidenceLookup";
 import { ColumnEvidenceReplay } from "./components/ColumnEvidenceReplay";
 import { ContractorMappings } from "./components/ContractorMappings";
 import { FailureLabPanel } from "./components/FailureLabPanel";
@@ -305,7 +307,12 @@ function App() {
 							busy={busy}
 							onSync={(batchId) => void syncBatch(batchId)}
 						/>
-						{overview.bankMode === "column" && <ColumnBackfillPanel />}
+						{overview.bankMode === "column" && (
+							<>
+								<ColumnBackfillPanel />
+								<ColumnEvidenceLookup />
+							</>
+						)}
 						<ContractorMappings
 							bankMode={overview.bankMode}
 							contractors={overview.contractors}
@@ -323,6 +330,7 @@ function App() {
 
 					<FailureLabPanel enabled={overview.bankMode === "replay"} />
 					<ReconciliationPanel />
+					<BucketReportAudit />
 					<div className="panel">
 						<ColumnEvidenceReplay />
 					</div>
