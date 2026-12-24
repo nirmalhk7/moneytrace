@@ -1,14 +1,14 @@
+import { Theme } from "@radix-ui/themes";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Theme } from "@radix-ui/themes";
 
 import "@radix-ui/themes/styles.css";
 import "./styles.css";
-import { formatUsd } from "./lib/money";
-import { ActivityPanel } from "./components/ActivityPanel";
 import { ActionNotices } from "./components/ActionNotices";
-import { ContractorMappings } from "./components/ContractorMappings";
+import { ActivityPanel } from "./components/ActivityPanel";
+import { ColumnBackfillPanel } from "./components/ColumnBackfillPanel";
 import { ColumnEvidenceReplay } from "./components/ColumnEvidenceReplay";
+import { ContractorMappings } from "./components/ContractorMappings";
 import { FailureLabPanel } from "./components/FailureLabPanel";
 import { JobCreateForm } from "./components/JobCreateForm";
 import { JobsPanel } from "./components/JobsPanel";
@@ -16,6 +16,7 @@ import { PayoutQueue } from "./components/PayoutQueue";
 import { ReconciliationPanel } from "./components/ReconciliationPanel";
 import { useOperations } from "./hooks/useOperations";
 import { request } from "./lib/api";
+import { formatUsd } from "./lib/money";
 import type { Overview } from "./types";
 
 function App() {
@@ -304,6 +305,7 @@ function App() {
 							busy={busy}
 							onSync={(batchId) => void syncBatch(batchId)}
 						/>
+						{overview.bankMode === "column" && <ColumnBackfillPanel />}
 						<ContractorMappings
 							bankMode={overview.bankMode}
 							contractors={overview.contractors}

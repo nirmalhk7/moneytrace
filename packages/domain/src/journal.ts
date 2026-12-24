@@ -5,7 +5,11 @@ export type LedgerAccount =
 	| "unallocated_customer_funds"
 	| "contractor_payable"
 	| "money_in_transit"
-	| "fee_revenue";
+	| "fee_revenue"
+	| "bank_pending"
+	| "pending_customer_funds"
+	| "bank_holding"
+	| "bank_reserve";
 
 export interface JournalLine {
 	account: LedgerAccount;

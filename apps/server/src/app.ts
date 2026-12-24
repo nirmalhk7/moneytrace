@@ -1,31 +1,35 @@
-import Fastify, { type FastifyInstance } from "fastify";
 import { parseUsdAmount } from "@money-trace/domain";
+import Fastify, { type FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
 
+import { registerColumnWebhook } from "./column-events/routes";
+import { migrate } from "./database/migrate";
+import { createFundingReserveLab } from "./incidents/funding-reserve";
+import { createIncidentRun, getIncidentRun } from "./incidents/runs";
 import { approveJob, createDraftJob } from "./jobs/store";
 import { createPayoutBatch, resolvePayoutAttempt } from "./payouts/store";
 import {
 	retryUnknownPayoutAttempt,
-	simulateMissingLedgerEntry,
 	simulateLostProviderResponse,
+	simulateMissingLedgerEntry,
 	submitPayoutBatch,
 	syncPayoutBatch,
 } from "./payouts/submissions";
-import { migrate } from "./database/migrate";
+import { receiveReplayEvent } from "./reconciliation/events";
+import { repairSettledPayoutLedger } from "./reconciliation/repairs";
 import {
 	getReconciliation,
 	importSettlementReport,
 } from "./reconciliation/store";
-import { repairSettledPayoutLedger } from "./reconciliation/repairs";
-import { receiveReplayEvent } from "./reconciliation/events";
-import { createIncidentRun, getIncidentRun } from "./incidents/runs";
 
 export interface AppConfig {
 	bankMode: "replay" | "column";
 	columnApiKey?: string | undefined;
 	columnBankAccountId?: string | undefined;
 	columnFetcher?: typeof fetch | undefined;
+	columnWebhookSecret?: string | undefined;
+	columnWebhookEndpointId?: string | undefined;
 	databaseUrl?: string | undefined;
 	migrationPool?: Pool | undefined;
 }
@@ -96,6 +100,7 @@ export function buildApp(pool: Pool, config: AppConfig): FastifyInstance {
 		void reply.status(status).send({ error: message });
 	});
 
+	registerColumnWebhook(app, pool, config);
 	registerReadRoutes(app, pool, config);
 	registerJobRoutes(app, pool);
 	registerPayoutRoutes(app, pool, config);
@@ -116,6 +121,29 @@ function registerIncidentRoutes(
 	pool: Pool,
 	config: AppConfig,
 ): void {
+	app.post("/api/incidents/funding-reserve", async (_request, reply) => {
+		if (config.bankMode !== "replay" || !config.databaseUrl) {
+			throw new Error(
+				"Funding lab requires replay mode and a configured database URL.",
+			);
+		}
+		return reply
+			.status(201)
+			.send(await createFundingReserveLab(pool, config.databaseUrl));
+	});
+	app.get<{ Params: { runId: string } }>(
+		"/api/incidents/funding-reserve/:runId",
+		async (request) => {
+			if (!z.string().uuid().safeParse(request.params.runId).success)
+				throw new Error("Funding run ID must be a UUID.");
+			const result = await pool.query<{ evidence: unknown }>(
+				"SELECT evidence FROM funding_lab_runs WHERE id=$1",
+				[request.params.runId],
+			);
+			if (!result.rows[0]) throw new Error("Funding run not found.");
+			return result.rows[0].evidence;
+		},
+	);
 	app.post("/api/incidents/runs", async (request, reply) => {
 		if (!config.databaseUrl) {
 			throw new Error("Incident replay requires a configured database URL.");
@@ -503,6 +531,7 @@ function registerReconciliationRoutes(
 			body.reportId,
 			body.rowNumber,
 			config.columnBankAccountId,
+			config.bankMode,
 		);
 	});
 
@@ -543,6 +572,8 @@ export async function startServer(): Promise<FastifyInstance> {
 		bankMode: process.env.BANK_MODE === "column" ? "column" : "replay",
 		columnApiKey: process.env.COLUMN_API_KEY,
 		columnBankAccountId: process.env.COLUMN_BANK_ACCOUNT_ID,
+		columnWebhookSecret: process.env.COLUMN_WEBHOOK_SECRET,
+		columnWebhookEndpointId: process.env.COLUMN_WEBHOOK_ENDPOINT_ID,
 		databaseUrl: directDatabaseUrl,
 		migrationPool,
 	});

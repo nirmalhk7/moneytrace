@@ -10,6 +10,7 @@ import { useState } from "react";
 import { request } from "../lib/api";
 import { formatUsd } from "../lib/money";
 import { EvidenceResult } from "./ColumnEvidenceReplay";
+import { FundingLedgerLab } from "./FundingLedgerLab";
 
 interface IncidentRun {
 	evidence: IncidentEvidence;
@@ -151,6 +152,7 @@ export function FailureLabPanel({ enabled }: { enabled: boolean }) {
 					</div>
 				)}
 			</div>
+			<FundingLedgerLab enabled={enabled} />
 		</section>
 	);
 }

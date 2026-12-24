@@ -17,6 +17,7 @@ export interface ColumnTransfer {
 	bankAccountId?: string;
 	amount?: number;
 	direction?: string;
+	currencyCode?: string;
 }
 
 export class ColumnApiError extends Error {
@@ -78,6 +79,9 @@ function parseTransfer(payload: unknown): ColumnTransfer {
 		...(typeof payload.type === "string"
 			? { direction: payload.type.toLowerCase() }
 			: {}),
+		...(typeof payload.currency_code === "string"
+			? { currencyCode: payload.currency_code }
+			: {}),
 	};
 }
 
@@ -97,7 +101,7 @@ function parseColumnError(payload: unknown, fallback: string): string {
 	return `${message}${code}${reason}`;
 }
 
-async function fetchWithRateLimitRetry(
+export async function fetchWithRateLimitRetry(
 	fetcher: typeof fetch,
 	url: string,
 	init: RequestInit,

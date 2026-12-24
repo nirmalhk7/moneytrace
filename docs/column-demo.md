@@ -86,10 +86,9 @@ deterministic, inspectable evidence for each result.
   offline check.
 - **Scope.** The audit comparator accepts files, including webhook delivery
   history and event arrays, without calling Column. The fixed lab replays
-  events serially in an isolated schema. It does not expose a live webhook
-  receiver or promise atomic apply across inbox and ledger writes under a
-  crash. A new sandbox connection would require separate account access and
-  authorization.
+  events serially in an isolated schema. The separate sandbox webhook receiver
+  and event backfill are tested with mocked boundaries; their integration with
+  an authenticated Column sandbox has not been verified.
 
 ## Column capability matrix
 
@@ -101,7 +100,7 @@ below were checked December 24, 2026.
 | [ACH states](https://docs.column.com/ach/notifications-and-states), [transfer object](https://docs.column.com/api/ach-transfer/ach-transfer-object) and [events](https://docs.column.com/working-with-the-api/events-and-webhooks/) | Used and tested offline. Synthetic outgoing credit settlement and R02 return payloads, delayed delivery, duplicate event IDs, and bank-account and transfer references. |
 | [Reporting](https://docs.column.com/guides/reporting/) | Used and tested offline. USD `bank_account_transaction` JSON with signed `available_amount`, bank account, transaction ID/type, and effective time. |
 | [Idempotency](https://docs.column.com/working-with-the-api/idempotency/) | Existing replay recovery reuses the request key. The incident suite also exercises that flow. Provider-side behavior was not exercised for this change. |
-| [List events](https://docs.column.com/api/events/list-all-events) and [List webhook events](https://docs.column.com/api/events/list-all-webhook-events) | Documented backfill APIs. Files can be supplied manually. Authenticated pagination, fetch, and completeness remain unverified. |
+| [List events](https://docs.column.com/api/events/list-all-events) and [List webhook events](https://docs.column.com/api/events/list-all-webhook-events) | Sandbox-key-guarded event backfill pages a fixed window for one payout with a durable cursor. Pagination is mocked in tests; authenticated provider behavior and completeness remain unverified. Webhook-event-only and delivery-history fetching are not implemented. |
 | [ACH returns](https://docs.column.com/api/ach-transfer/list-all-ach-returns/), [balance history](https://docs.column.com/api/bank-account/get-bank-account-summary-history), and [statements](https://docs.column.com/guides/statements/) | Documented independent sources for resolving difficult cases. This payout-level demo uses the more direct transaction report and event evidence. |
 | [Sandbox](https://docs.column.com/guides/sandbox-and-testing/) | Documented isolated `test_` keys, settlement simulation, and four simulated return codes. No authenticated run. For later testing, model forced settlement and R02 as separate sandbox transfers. Pricing, eligibility, and quotas remain unverified. |
 
@@ -114,27 +113,60 @@ is enabled. Tests use mocked HTTP responses, not authenticated Column access.
 A submitted request records its first possible submission time and original
 parameters before the network call. Recovery is blocked after 29 days, or when
 that timestamp or request snapshot is absent; 429 responses use bounded
-exponential backoff with jitter and an exhausted 429 remains unknown. A process
-crash while an attempt is `submitting` still requires manual investigation.
+exponential backoff with jitter and an exhausted 429 remains unknown. A stale
+`submitting` claim can be recovered after five minutes with the original
+key and request; fencing prevents a delayed old response from posting twice.
+Cross-mode recovery and resolution are refused. Older attempts with ambiguous
+provider identity, missing credential fingerprint, or missing first-send
+evidence require manual investigation. A changed sandbox key also blocks retry,
+because its idempotency scope cannot be assumed to match the original key.
 
 Column documents [returns after completion](https://docs.column.com/working-with-the-api/events-and-webhooks/)
 as rare (R06 or R31). Completed payouts remain eligible for manual sync. Return
 codes are extracted from nested `return_details`, and missing codes remain
 unknown; conflicting codes require review. Before posting, sync checks the
-transfer ID, bank account, amount and credit direction against the stored
+transfer ID, bank account, amount, USD currency and credit direction against the stored
 request; missing or contradictory evidence is held for manual review. This
-polling path is not durable
-webhook ingestion or automatic backfill. Recent completed batches can be synced
-from activity; an older batch can be synced by its saved batch ID. A paginated
-monitoring workflow is still needed.
+polling path is separate from the durable webhook inbox and explicit, paginated
+backfill. Recent completed batches can be synced from activity; an older batch
+can be synced by its saved batch ID.
 
 | Capability | Current implementation and limits |
 | --- | --- |
 | [Entities](https://docs.column.com/data-models/entity/), [accounts](https://docs.column.com/data-models/account/) and [counterparties](https://docs.column.com/data-models/counterparty/) | Existing payout setup accepts IDs. There is no automated read-only preflight or simulated entity and account provisioning. Sandbox documentation describes auto-verification; access, quotas and pricing remain unverified. |
-| [Two-legged ACH](https://docs.column.com/guides/two-legged-transactions/) | Browser-only synthetic scenario models pending funding, matched funds-available evidence, duplicate and reordered events, and a returned debit blocking a mock payout. It does not initiate or authenticate transfers. Pricing and eligibility unknown. |
-| [Book transfers and holds](https://docs.column.com/guides/book-transfers-and-holds/) | Browser-only synthetic $20 hold and cancellation model separately tracks available and holding amounts. It does not post to the application ledger or call Column. Incoming external ACH debits can draw held funds. Pricing and eligibility unknown. |
-| [Events, webhook signatures and delivery history](https://docs.column.com/working-with-the-api/events-and-webhooks/) | Offline supplied event files only; no signed raw-body endpoint, durable inbox, authenticated pagination or crash recovery. Events can be delayed, duplicated and reordered. |
+| [Two-legged ACH](https://docs.column.com/guides/two-legged-transactions/) | Failure Lab runs an isolated PostgreSQL replay: pending and returned funding cannot approve the job, while matched settlement permits a replay payout. Journals and balance checkpoints are saved as evidence; no provider request occurs. Pricing and eligibility unknown. |
+| [Book transfers and holds](https://docs.column.com/guides/book-transfers-and-holds/) | Failure Lab writes separate available, holding and reserve journal lines in isolated replay schemas, demonstrating hold, cancellation and full clear. No Column request occurs. Incoming external ACH debits can draw held funds. Pricing and eligibility unknown. |
+| [Events, webhook signatures and delivery history](https://docs.column.com/working-with-the-api/events-and-webhooks/) | Sandbox-only raw-body HMAC intake and paginated event backfill persist evidence and apply matching payout changes transactionally. Mocks cover duplicates, conflicts, ordering and crash retry. Provider signature encoding, delivery and authenticated pagination remain unverified; webhook delivery-history fetching is not implemented. |
 | [ACH returns](https://docs.column.com/api/ach-transfer/list-all-ach-returns/) | Offline replay and manual transfer sync; no authenticated return lookup, NOC or disputed-return workflow. |
 | [Transaction reports](https://docs.column.com/guides/reporting/) and [activities](https://docs.column.com/api/bank-account/list-bank-account-activities/) | JSON transaction report comparison covers selected available-balance evidence, not complete pagination, report completeness, timezone coverage, or all pending, locked and holding buckets. |
 | [Simulation](https://docs.column.com/guides/sandbox-and-testing/) | Funding, settlement and selected return simulations are documented; none were executed against Column in this change. Access, pricing and quotas are unverified. |
 | [Wires](https://docs.column.com/domestic-wire/), [realtime payments](https://docs.column.com/realtime-payments/), [checks](https://docs.column.com/checks/), [cards](https://docs.column.com/card-issuing/), [loans](https://docs.column.com/loans/) and [local transfers](https://docs.column.com/local-transfers/) | Outside the contractor ACH workflow; availability, eligibility and pricing have not been verified. No provider behavior is claimed. |
+
+## Event intake and ledger-backed lab
+
+In replay mode, open **Failure Lab → Run ledger-backed funding lab**. The run
+uses two disposable PostgreSQL schemas, saves immutable replay evidence, and
+shows pending, available, holding and reserve balances. One case cancels a
+hold and clears another book transfer before a $70 simulated payout; a second
+case returns funding and ignores a delayed settlement. No operator ledger or
+Column account is changed. Download the journal evidence from the panel.
+
+The optional local webhook receiver is `POST /api/column/webhook`. It requires
+`BANK_MODE=column`, a `test_` API key, `COLUMN_WEBHOOK_ENDPOINT_ID`, and
+`COLUMN_WEBHOOK_SECRET`. It checks the endpoint ID and an HMAC-SHA256 hex
+signature over the unmodified body before parsing. Event insertion and payout
+journals commit together; repeated IDs with different payloads are recorded as
+disputed and block further payout action until manual investigation. Events
+held for review also block a new payout for the affected obligation. A
+conflict arriving after an earlier event was applied does not undo that journal.
+A return received before settlement is held for review and applied only when
+strictly earlier matched settlement evidence arrives. Other ambiguous states,
+NOCs and return disputes are stored for review without a financial posting.
+
+In Column mode, **Recover event evidence** creates a fixed UTC-window backfill
+for a known payout and fetches one page per click using a sandbox-key-guarded
+`GET /events`. The run ID and cursor are durable; retrying a page after a crash
+is idempotent. A completed cursor means the requested API pages ended, not
+that the provider supplied all evidence. This local app has no operator
+authentication; do not expose these endpoints publicly. No authenticated
+Column webhook, backfill or settlement was exercised in this change.

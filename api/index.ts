@@ -25,6 +25,8 @@ const app = buildApp(pool, {
 	bankMode: process.env.BANK_MODE === "column" ? "column" : "replay",
 	columnApiKey: process.env.COLUMN_API_KEY,
 	columnBankAccountId: process.env.COLUMN_BANK_ACCOUNT_ID,
+	columnWebhookSecret: process.env.COLUMN_WEBHOOK_SECRET,
+	columnWebhookEndpointId: process.env.COLUMN_WEBHOOK_ENDPOINT_ID,
 	databaseUrl: directDatabaseUrl,
 	migrationPool,
 });

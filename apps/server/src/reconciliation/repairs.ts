@@ -14,6 +14,7 @@ interface RepairEvidenceRow {
 	transaction_type: string;
 	transfer_id: string;
 	bank_account_id: string;
+	provider_mode: "replay" | "column" | null;
 }
 
 export async function repairSettledPayoutLedger(
@@ -21,6 +22,7 @@ export async function repairSettledPayoutLedger(
 	reportId: string,
 	rowNumber: number,
 	expectedBankAccountId?: string | undefined,
+	providerMode: "replay" | "column" = "replay",
 ): Promise<
 	| { repaired: true; transferId: string }
 	| { repaired: false; alreadyRepaired: true; transferId: string }
@@ -30,7 +32,7 @@ export async function repairSettledPayoutLedger(
 		await client.query("BEGIN");
 		const evidence = await client.query<RepairEvidenceRow>(
 			`SELECT pa.id AS attempt_id, pa.batch_id, pa.obligation_id,
-			        pa.status AS attempt_status, pa.amount_minor::text,
+			        pa.status AS attempt_status, pa.amount_minor::text, pa.provider_mode,
 			        sr.amount_minor::text AS report_amount_minor,
 			        sr.transaction_type, sr.transfer_id, sr.bank_account_id
 			 FROM settlement_reports sr
@@ -44,6 +46,18 @@ export async function repairSettledPayoutLedger(
 		if (!row) {
 			throw new Error("Report row does not match a known payout attempt.");
 		}
+		if (row.provider_mode !== providerMode) {
+			throw new Error(
+				"Payout provider mode does not match; inspect the original attempt manually.",
+			);
+		}
+		const disputed = await client.query(
+			`SELECT 1 FROM column_event_inbox WHERE transfer_id=$1 AND disputed=true
+		 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1 LIMIT 1`,
+			[row.transfer_id],
+		);
+		if (disputed.rowCount)
+			throw new Error("Conflicting event evidence requires manual review.");
 
 		const duplicateRows = await client.query<{ count: string }>(
 			`SELECT count(*)::text AS count FROM settlement_reports

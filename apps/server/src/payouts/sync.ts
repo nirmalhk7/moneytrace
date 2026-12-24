@@ -1,11 +1,17 @@
 import type { Pool } from "pg";
 import { getAchTransfer } from "../providers/column";
-import { refreshBatchStatus, resolvePayoutAttempt } from "./store";
+import {
+	refreshBatchStatus,
+	refreshBatchStatusInTransaction,
+	resolvePayoutAttemptInTransaction,
+} from "./store";
 
 interface Attempt {
 	id: string;
+	batch_id: string;
 	provider_transfer_id: string | null;
 	status: string;
+	provider_mode: "column" | "replay" | null;
 	provider_request: { bankAccountId: string; amount: string } | null;
 }
 
@@ -25,7 +31,7 @@ export async function syncPayoutBatch(
 	);
 	if (!batch.rowCount) throw new Error("Payout batch not found.");
 	const attempts = await pool.query<Attempt>(
-		`SELECT id, provider_transfer_id, status, provider_request FROM payout_attempts
+		`SELECT id, batch_id, provider_transfer_id, status, provider_request, provider_mode FROM payout_attempts
 		 WHERE batch_id = $1 AND status IN ('initiated', 'submitted', 'settled')
 		 ORDER BY created_at, id`,
 		[batchId],
@@ -45,6 +51,11 @@ async function syncAttempt(
 	options: SyncPayoutOptions,
 ): Promise<"settled" | "returned" | "pending"> {
 	if (!attempt.provider_transfer_id) return "pending";
+	if (attempt.provider_mode !== "column") {
+		throw new Error(
+			"Payout provider mode does not match; inspect the original attempt manually.",
+		);
+	}
 	const transfer = await getAchTransfer(
 		options.apiKey,
 		attempt.provider_transfer_id,
@@ -61,7 +72,12 @@ async function syncAttempt(
 	const sameAmount =
 		transfer.amount !== undefined &&
 		String(transfer.amount) === expected.amount;
-	if (!sameAccount || !sameAmount || transfer.direction !== "credit") {
+	if (
+		!sameAccount ||
+		!sameAmount ||
+		transfer.direction !== "credit" ||
+		transfer.currencyCode !== "USD"
+	) {
 		throw new Error(
 			"Column transfer evidence does not match the saved payout request; review manually.",
 		);
@@ -69,25 +85,73 @@ async function syncAttempt(
 	if (transfer.returnEvidenceConflicting)
 		throw new Error("Conflicting Column return codes require manual review.");
 	const status = transfer.status.toLowerCase();
-	if (status === "canceled" && attempt.status === "settled")
-		throw new Error("A cancellation after settlement requires manual review.");
-	await pool.query(
-		"UPDATE payout_attempts SET provider_status = $2, updated_at = now() WHERE id = $1",
-		[attempt.id, status],
-	);
-	if (status === "settled" || status === "completed") {
-		await resolvePayoutAttempt(pool, attempt.id, "settled");
-		return "settled";
+	if (
+		[
+			"noc",
+			"return_dishonored",
+			"return_dishonored_funds_unlocked",
+			"return_contested",
+		].includes(status)
+	) {
+		throw new Error("Column return or correction requires manual review.");
 	}
-	if (status === "returned" || status === "canceled") {
-		await resolvePayoutAttempt(
-			pool,
-			attempt.id,
-			"returned",
-			transfer.returnCode ?? (status === "canceled" ? "CANCELED" : undefined),
-			status !== "canceled",
+	const client = await pool.connect();
+	try {
+		await client.query("BEGIN");
+		const current = await client.query<{
+			status: string;
+			provider_mode: string;
+		}>(
+			"SELECT status, provider_mode FROM payout_attempts WHERE id=$1 FOR UPDATE",
+			[attempt.id],
 		);
-		return "returned";
+		const row = current.rows[0];
+		if (!row || row.provider_mode !== "column")
+			throw new Error(
+				"Payout provider mode does not match; inspect the original attempt manually.",
+			);
+		if (row.status === "returned") {
+			await client.query("COMMIT");
+			return "pending";
+		}
+		if (status === "canceled" && row.status === "settled")
+			throw new Error(
+				"A cancellation after settlement requires manual review.",
+			);
+		let outcome: "settled" | "returned" | "pending" = "pending";
+		if (status === "settled" || status === "completed") {
+			await resolvePayoutAttemptInTransaction(
+				client,
+				attempt.id,
+				"settled",
+				undefined,
+				true,
+				"column",
+			);
+			outcome = "settled";
+		} else if (status === "returned" || status === "canceled") {
+			await resolvePayoutAttemptInTransaction(
+				client,
+				attempt.id,
+				"returned",
+				transfer.returnCode ?? (status === "canceled" ? "CANCELED" : undefined),
+				status !== "canceled",
+				"column",
+			);
+			outcome = "returned";
+		}
+		await client.query(
+			"UPDATE payout_attempts SET provider_status=CASE WHEN provider_status='completed' AND $2='settled' THEN provider_status ELSE $2 END, updated_at=now() WHERE id=$1",
+			[attempt.id, status],
+		);
+		if (outcome !== "pending")
+			await refreshBatchStatusInTransaction(client, attempt.batch_id);
+		await client.query("COMMIT");
+		return outcome;
+	} catch (error) {
+		await client.query("ROLLBACK");
+		throw error;
+	} finally {
+		client.release();
 	}
-	return "pending";
 }

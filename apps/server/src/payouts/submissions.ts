@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 
 import { createBalancedJournal } from "@money-trace/domain";
@@ -25,6 +25,8 @@ interface QueuedAttempt {
 	provider_request: StoredColumnRequest | null;
 	unknown_since: string | null;
 	first_submission_at: Date | null;
+	provider_mode: "column" | "replay" | null;
+	provider_key_fingerprint: string | null;
 }
 
 interface StoredColumnRequest extends Omit<ColumnAchTransferRequest, "amount"> {
@@ -46,7 +48,7 @@ export async function submitPayoutBatch(
 ): Promise<void> {
 	const queued = await pool.query<QueuedAttempt>(
 		`SELECT pa.id, pa.obligation_id, pa.amount_minor, pa.idempotency_key,
-		        pa.provider_request, pa.unknown_since, pa.first_submission_at,
+		        pa.provider_request, pa.unknown_since, pa.first_submission_at, pa.provider_mode, pa.provider_key_fingerprint,
 		        c.name AS contractor_name, c.column_counterparty_id, j.title AS job_title
 		 FROM payout_attempts pa
 		 JOIN obligations o ON o.id = pa.obligation_id
@@ -69,10 +71,15 @@ async function submitAttempt(
 	claimed = false,
 ): Promise<void> {
 	const requestStatus = claimed ? "unknown" : "queued";
+	const claimId = randomUUID();
 	let providerRequest: StoredColumnRequest | null = null;
+	let keyFingerprint: string | null = null;
 	try {
 		if (options.mode === "column") {
 			assertSandboxKey(options.columnApiKey);
+			keyFingerprint = createHash("sha256")
+				.update(options.columnApiKey)
+				.digest("hex");
 			providerRequest =
 				attempt.provider_request ??
 				toStoredRequest(buildProviderRequest(attempt, options));
@@ -87,13 +94,19 @@ async function submitAttempt(
 		`UPDATE payout_attempts
 		 SET status = 'submitting', provider_request = COALESCE(provider_request, $3::jsonb),
 		     first_submission_at = CASE WHEN $3::jsonb IS NOT NULL THEN COALESCE(first_submission_at, now()) ELSE first_submission_at END,
+		     provider_mode = COALESCE(provider_mode, $4), submission_claim_id = $5,
+		     provider_key_fingerprint = COALESCE(provider_key_fingerprint, $6),
 		     updated_at = now()
-		 WHERE id = $1 AND status = $2
+		 WHERE id = $1 AND status = $2 AND (provider_mode IS NULL OR provider_mode = $4)
+		 AND (provider_key_fingerprint IS NULL OR provider_key_fingerprint = $6)
 		 RETURNING provider_request`,
 		[
 			attempt.id,
 			requestStatus,
 			providerRequest ? JSON.stringify(providerRequest) : null,
+			options.mode,
+			claimId,
+			keyFingerprint,
 		],
 	);
 	if (claim.rowCount !== 1) return;
@@ -106,13 +119,14 @@ async function submitAttempt(
 		const transfer = await createTransfer(claimedAttempt, options, () => {
 			providerRequestStarted = true;
 		});
-		await recordPayoutSubmission(
+		const recorded = await recordPayoutSubmission(
 			pool,
 			claimedAttempt,
 			transfer.id,
 			transfer.status,
+			claimId,
 		);
-		if (options.mode === "replay" && options.outcome) {
+		if (recorded && options.mode === "replay" && options.outcome) {
 			await resolvePayoutAttempt(pool, claimedAttempt.id, options.outcome);
 		}
 	} catch (error) {
@@ -127,6 +141,7 @@ async function submitAttempt(
 			error,
 			claimed || (providerRequestStarted && !definitiveRejection),
 			"submitting",
+			claimId,
 		);
 	}
 }
@@ -138,7 +153,7 @@ export async function retryUnknownPayoutAttempt(
 ): Promise<string> {
 	const selected = await pool.query<QueuedAttempt & { status: string }>(
 		`SELECT pa.id, pa.obligation_id, pa.amount_minor, pa.idempotency_key,
-		        pa.status, pa.provider_request, pa.unknown_since, pa.first_submission_at,
+		        pa.status, pa.provider_request, pa.unknown_since, pa.first_submission_at, pa.provider_mode, pa.provider_key_fingerprint,
 	        c.name AS contractor_name, c.column_counterparty_id,
 		        j.title AS job_title
 		 FROM payout_attempts pa
@@ -150,6 +165,39 @@ export async function retryUnknownPayoutAttempt(
 	);
 	const attempt = selected.rows[0];
 	if (!attempt) throw new Error("Payout attempt not found.");
+	if (!attempt.provider_mode || attempt.provider_mode !== options.mode) {
+		throw new Error(
+			"Payout provider mode does not match; inspect the original attempt manually.",
+		);
+	}
+	if (options.mode === "column") {
+		assertSandboxKey(options.columnApiKey);
+		const fingerprint = createHash("sha256")
+			.update(options.columnApiKey)
+			.digest("hex");
+		if (
+			!attempt.provider_key_fingerprint ||
+			attempt.provider_key_fingerprint !== fingerprint
+		) {
+			throw new Error(
+				"Sandbox credential identity does not match the original attempt; inspect it manually.",
+			);
+		}
+	}
+	if (attempt.status === "submitting") {
+		const stale = await pool.query(
+			`UPDATE payout_attempts SET status = 'unknown', submission_claim_id = NULL,
+			 unknown_since = COALESCE(unknown_since, now()), updated_at = now()
+			 WHERE id = $1 AND status = 'submitting' AND provider_mode = $2
+			 AND updated_at <= now() - interval '5 minutes'`,
+			[attemptId, options.mode],
+		);
+		if (stale.rowCount !== 1)
+			throw new Error(
+				"Submission is still active or already recovered; wait before retrying.",
+			);
+		attempt.status = "unknown";
+	}
 	if (attempt.status !== "unknown") {
 		throw new Error(
 			"Only payouts with an unknown provider response can recover.",
@@ -194,7 +242,7 @@ export async function simulateLostProviderResponse(
 	if (!attempt) throw new Error("Could not create the simulated payout.");
 	const providerTransferId = `replay_${attempt.id}`;
 	await pool.query(
-		`UPDATE payout_attempts SET status = 'unknown', provider_status = 'initiated',
+		`UPDATE payout_attempts SET status = 'unknown', provider_mode = 'replay', provider_status = 'initiated',
 		 provider_transfer_id = $2,
 		 error_message = 'Simulated provider response was lost.' WHERE id = $1`,
 		[attempt.id, providerTransferId],
@@ -212,7 +260,7 @@ export async function simulateMissingLedgerEntry(
 	if (!attempt) throw new Error("Could not create the simulated payout.");
 	const providerTransferId = `replay_missing_ledger_${attempt.id}`;
 	await pool.query(
-		`UPDATE payout_attempts SET status = 'settled', provider_transfer_id = $2,
+		`UPDATE payout_attempts SET status = 'settled', provider_mode = 'replay', provider_transfer_id = $2,
 		 error_message = 'Replay scenario: provider settled without a ledger posting.'
 		 WHERE id = $1`,
 		[attempt.id, providerTransferId],
@@ -282,6 +330,7 @@ async function recordSubmissionFailure(
 	error: unknown,
 	outcomeUnknown: boolean,
 	expectedStatus: string,
+	claimId?: string,
 ): Promise<void> {
 	const message =
 		error instanceof Error ? error.message : "Provider outcome is unknown.";
@@ -292,12 +341,14 @@ async function recordSubmissionFailure(
 			`UPDATE payout_attempts SET status = $2, error_message = $3,
 		 unknown_since = CASE WHEN $2 = 'unknown' THEN COALESCE(unknown_since, now()) ELSE unknown_since END,
 		 updated_at = now()
-		 WHERE id = $1 AND status = $4`,
+		 WHERE id = $1 AND status = $4
+		 AND ($4 <> 'submitting' OR submission_claim_id = $5::uuid)`,
 			[
 				attempt.id,
 				outcomeUnknown ? "unknown" : "failed",
 				message,
 				expectedStatus,
+				claimId ?? null,
 			],
 		);
 		if (updated.rowCount === 1 && !outcomeUnknown) {
@@ -320,7 +371,8 @@ async function recordPayoutSubmission(
 	attempt: Pick<QueuedAttempt, "id" | "obligation_id" | "amount_minor">,
 	transferId: string,
 	providerStatus: string,
-): Promise<void> {
+	claimId: string,
+): Promise<boolean> {
 	const client = await pool.connect();
 	const amount = BigInt(attempt.amount_minor);
 	const journalId = randomUUID();
@@ -335,6 +387,14 @@ async function recordPayoutSubmission(
 
 	try {
 		await client.query("BEGIN");
+		const claim = await client.query(
+			"SELECT id FROM payout_attempts WHERE id = $1 AND status = 'submitting' AND submission_claim_id = $2 FOR UPDATE",
+			[attempt.id, claimId],
+		);
+		if (!claim.rowCount) {
+			await client.query("ROLLBACK");
+			return false;
+		}
 		await client.query(
 			`INSERT INTO ledger_journals (id, source_type, source_id)
 			 VALUES ($1, $2, $3)`,
@@ -355,6 +415,7 @@ async function recordPayoutSubmission(
 			[attempt.id, transferId, providerStatus],
 		);
 		await client.query("COMMIT");
+		return true;
 	} catch (error) {
 		await client.query("ROLLBACK");
 		throw error;

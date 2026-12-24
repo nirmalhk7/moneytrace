@@ -36,6 +36,8 @@ interface PayoutAttemptForResolution {
 	obligation_id: string;
 	amount_minor: string;
 	status: string;
+	provider_mode: "replay" | "column" | null;
+	provider_transfer_id: string | null;
 }
 
 function createPayoutResolutionJournal(
@@ -134,6 +136,15 @@ export async function createPayoutBatch(
 		if (obligations.rowCount !== obligationIds.length) {
 			throw new Error("Every selected obligation must be due.");
 		}
+		const disputed = await client.query(
+			`SELECT 1 FROM payout_attempts pa
+		 WHERE pa.obligation_id = ANY($1::uuid[]) AND (
+		 EXISTS (SELECT 1 FROM column_event_inbox ce WHERE ce.transfer_id=pa.provider_transfer_id AND (ce.disputed=true OR (ce.disposition='review' AND ce.event_type LIKE 'ach.outgoing_transfer.%')))
+		 OR EXISTS (SELECT 1 FROM column_event_conflicts cc WHERE cc.transfer_id=pa.provider_transfer_id)) LIMIT 1`,
+			[obligationIds],
+		);
+		if (disputed.rowCount)
+			throw new Error("Event evidence requires review before another payout.");
 
 		const requested = obligations.rows.reduce(
 			(sum, obligation) => sum + BigInt(obligation.amount_minor),
@@ -216,35 +227,62 @@ export async function createPayoutBatch(
 	}
 }
 
+export async function resolvePayoutAttemptInTransaction(
+	client: PoolClient,
+	attemptId: string,
+	result: "settled" | "returned",
+	returnCode?: string | undefined,
+	allowLateReturn = true,
+	providerMode: "replay" | "column" = "replay",
+): Promise<string> {
+	const attempt = await client.query<PayoutAttemptForResolution>(
+		`SELECT batch_id, obligation_id, amount_minor, status, provider_mode, provider_transfer_id
+		 FROM payout_attempts WHERE id = $1 FOR UPDATE`,
+		[attemptId],
+	);
+	const row = attempt.rows[0];
+	if (!row) throw new Error("Payout attempt not found.");
+	if (row.provider_mode !== providerMode)
+		throw new Error(
+			"Payout provider mode does not match; inspect the original attempt manually.",
+		);
+	if (row.provider_transfer_id) {
+		const disputed = await client.query(
+			`SELECT 1 FROM column_event_inbox WHERE transfer_id=$1 AND disputed=true
+		 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1 LIMIT 1`,
+			[row.provider_transfer_id],
+		);
+		if (disputed.rowCount)
+			throw new Error("Conflicting event evidence requires manual review.");
+	}
+	if (result === "returned" && row.status === "settled" && !allowLateReturn) {
+		throw new Error("A cancellation after settlement requires manual review.");
+	}
+	if (row.status !== result)
+		await recordPayoutResolution(client, attemptId, row, result, returnCode);
+	return row.batch_id;
+}
+
 export async function resolvePayoutAttempt(
 	pool: Pool,
 	attemptId: string,
 	result: "settled" | "returned",
 	returnCode?: string | undefined,
 	allowLateReturn = true,
+	providerMode: "replay" | "column" = "replay",
 ): Promise<void> {
 	const client = await pool.connect();
-	let batchId: string | undefined;
+	let batchId: string;
 	try {
 		await client.query("BEGIN");
-		const attempt = await client.query<PayoutAttemptForResolution>(
-			`SELECT batch_id, obligation_id, amount_minor, status
-			 FROM payout_attempts WHERE id = $1 FOR UPDATE`,
-			[attemptId],
+		batchId = await resolvePayoutAttemptInTransaction(
+			client,
+			attemptId,
+			result,
+			returnCode,
+			allowLateReturn,
+			providerMode,
 		);
-		const row = attempt.rows[0];
-		if (!row) {
-			throw new Error("Payout attempt not found.");
-		}
-		batchId = row.batch_id;
-		if (result === "returned" && row.status === "settled" && !allowLateReturn) {
-			throw new Error(
-				"A cancellation after settlement requires manual review.",
-			);
-		}
-		if (row.status !== result) {
-			await recordPayoutResolution(client, attemptId, row, result, returnCode);
-		}
 		await client.query("COMMIT");
 	} catch (error) {
 		await client.query("ROLLBACK");
@@ -252,7 +290,7 @@ export async function resolvePayoutAttempt(
 	} finally {
 		client.release();
 	}
-	if (batchId) await refreshBatchStatus(pool, batchId);
+	await refreshBatchStatus(pool, batchId);
 }
 
 export async function refreshBatchStatus(
