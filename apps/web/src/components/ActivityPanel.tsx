@@ -1,6 +1,7 @@
-import type { PayoutBatch } from "../types";
+import { useState } from "react";
 import { dateLabel } from "../lib/date";
 import { formatUsd } from "../lib/money";
+import type { PayoutBatch } from "../types";
 import { StatusPill } from "./StatusPill";
 
 export function ActivityPanel({
@@ -14,6 +15,7 @@ export function ActivityPanel({
 	busy: boolean;
 	onSync: (batchId: string) => void;
 }) {
+	const [olderBatchId, setOlderBatchId] = useState("");
 	const visibleBatches = batches.filter(
 		(batch, index) => index < 5 || (bankMode === "column" && batch.canSync),
 	);
@@ -47,6 +49,7 @@ export function ActivityPanel({
 								</span>
 								<small>
 									{dateLabel(batch.createdAt)}
+									{bankMode === "column" ? ` · Batch ${batch.id}` : ""}
 									{batch.attempts[0]?.providerTransferId
 										? ` · ${batch.attempts[0].providerTransferId}`
 										: ""}
@@ -75,6 +78,30 @@ export function ActivityPanel({
 					<strong>No payout activity yet</strong>
 					<p>Submitted payments will appear here.</p>
 				</div>
+			)}
+			{bankMode === "column" && (
+				<form
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (olderBatchId.trim()) onSync(olderBatchId.trim());
+					}}
+				>
+					<label>
+						Monitor an older batch by ID
+						<input
+							className="text-input"
+							value={olderBatchId}
+							onChange={(event) => setOlderBatchId(event.target.value)}
+						/>
+					</label>
+					<button
+						type="submit"
+						className="button outline small"
+						disabled={busy || !olderBatchId.trim()}
+					>
+						Sync older batch
+					</button>
+				</form>
 			)}
 		</article>
 	);

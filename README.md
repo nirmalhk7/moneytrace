@@ -132,10 +132,13 @@ COLUMN_SMOKE_COUNTERPARTY_ID=cpty_your_sandbox_counterparty
 
 Restart the server, add each contractor’s `cpty_…` ID in “Contractor
 connections,” then submit a payout. The app stores a per-attempt idempotency key
-before submission. Click “Sync Column” on a processing batch to read the latest
-ACH transfer state; settled transfers close the payable, while returned
-transfers restore it for manual retry. No production keys or real-money mode
-are configured by this project.
+before submission. Click “Sync Column” on an eligible batch to read the latest
+ACH transfer state, including completed transfers that may later return. For
+an older completed batch, enter its saved batch ID in the activity panel. Sync
+requires the provider transfer to match the saved account, amount and credit
+direction; contradictory or missing evidence requires manual review. Settled
+transfers close the payable, while returned transfers restore it for manual
+retry. No production keys or real-money mode are configured by this project.
 
 To verify sandbox authentication and ACH create/read access without moving
 funds, set `COLUMN_SMOKE_COUNTERPARTY_ID` to a sandbox counterparty and run
@@ -154,8 +157,9 @@ and sandbox behavior in its [testing guide](https://docs.column.com/guides/sandb
 If a request was sent but its response was lost, the attempt stays “unknown.”
 Choose “Recover same attempt” to submit again with its original
 `Idempotency-Key` and saved request details. Recovery is blocked when those
-details are absent or the attempt is 30 days old, because Column may expire
-idempotency keys after that period. Column documents this request key for ACH
+details or the first submission time are absent, or when the first possible
+submission is 29 days old. Column may expire keys after 30 days; the shorter
+window leaves a safety margin. Column documents this request key for ACH
 creation in its [idempotency guide](https://docs.column.com/working-with-the-api/idempotency/).
 
 ## Tests and checks

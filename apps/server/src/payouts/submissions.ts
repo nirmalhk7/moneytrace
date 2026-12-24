@@ -3,10 +3,10 @@ import type { Pool } from "pg";
 
 import { createBalancedJournal } from "@money-trace/domain";
 import {
-	ColumnApiError,
-	createAchTransfer,
-	getAchTransfer,
 	type ColumnAchTransferRequest,
+	ColumnApiError,
+	assertSandboxKey,
+	createAchTransfer,
 } from "../providers/column";
 import {
 	createPayoutBatch,
@@ -24,6 +24,7 @@ interface QueuedAttempt {
 	job_title: string;
 	provider_request: StoredColumnRequest | null;
 	unknown_since: string | null;
+	first_submission_at: Date | null;
 }
 
 interface StoredColumnRequest extends Omit<ColumnAchTransferRequest, "amount"> {
@@ -38,11 +39,6 @@ export interface SubmitPayoutOptions {
 	fetcher?: typeof fetch | undefined;
 }
 
-export interface SyncPayoutOptions {
-	apiKey: string;
-	fetcher?: typeof fetch | undefined;
-}
-
 export async function submitPayoutBatch(
 	pool: Pool,
 	batchId: string,
@@ -50,7 +46,7 @@ export async function submitPayoutBatch(
 ): Promise<void> {
 	const queued = await pool.query<QueuedAttempt>(
 		`SELECT pa.id, pa.obligation_id, pa.amount_minor, pa.idempotency_key,
-		        pa.provider_request, pa.unknown_since,
+		        pa.provider_request, pa.unknown_since, pa.first_submission_at,
 		        c.name AS contractor_name, c.column_counterparty_id, j.title AS job_title
 		 FROM payout_attempts pa
 		 JOIN obligations o ON o.id = pa.obligation_id
@@ -76,12 +72,13 @@ async function submitAttempt(
 	let providerRequest: StoredColumnRequest | null = null;
 	try {
 		if (options.mode === "column") {
+			assertSandboxKey(options.columnApiKey);
 			providerRequest =
 				attempt.provider_request ??
 				toStoredRequest(buildProviderRequest(attempt, options));
 		}
 	} catch (error) {
-		await recordSubmissionFailure(pool, attempt, error, claimed);
+		await recordSubmissionFailure(pool, attempt, error, claimed, requestStatus);
 		return;
 	}
 	const claim = await pool.query<{
@@ -89,6 +86,7 @@ async function submitAttempt(
 	}>(
 		`UPDATE payout_attempts
 		 SET status = 'submitting', provider_request = COALESCE(provider_request, $3::jsonb),
+		     first_submission_at = CASE WHEN $3::jsonb IS NOT NULL THEN COALESCE(first_submission_at, now()) ELSE first_submission_at END,
 		     updated_at = now()
 		 WHERE id = $1 AND status = $2
 		 RETURNING provider_request`,
@@ -121,12 +119,14 @@ async function submitAttempt(
 		const definitiveRejection =
 			error instanceof ColumnApiError &&
 			error.status < 500 &&
-			error.status !== 408;
+			error.status !== 408 &&
+			error.status !== 429;
 		await recordSubmissionFailure(
 			pool,
 			claimedAttempt,
 			error,
 			claimed || (providerRequestStarted && !definitiveRejection),
+			"submitting",
 		);
 	}
 }
@@ -138,7 +138,7 @@ export async function retryUnknownPayoutAttempt(
 ): Promise<string> {
 	const selected = await pool.query<QueuedAttempt & { status: string }>(
 		`SELECT pa.id, pa.obligation_id, pa.amount_minor, pa.idempotency_key,
-		        pa.status, pa.provider_request, pa.unknown_since,
+		        pa.status, pa.provider_request, pa.unknown_since, pa.first_submission_at,
 	        c.name AS contractor_name, c.column_counterparty_id,
 		        j.title AS job_title
 		 FROM payout_attempts pa
@@ -155,10 +155,10 @@ export async function retryUnknownPayoutAttempt(
 			"Only payouts with an unknown provider response can recover.",
 		);
 	}
-	const unknownSince = attempt.unknown_since;
+	const firstSubmission = attempt.first_submission_at;
 	if (
 		options.mode === "column" &&
-		(!attempt.provider_request || !unknownSince)
+		(!attempt.provider_request || !firstSubmission)
 	) {
 		throw new Error(
 			"This attempt has no immutable provider request evidence; inspect it manually.",
@@ -166,7 +166,10 @@ export async function retryUnknownPayoutAttempt(
 	}
 	if (
 		options.mode === "column" &&
-		Date.now() - Date.parse(unknownSince ?? "") >= 30 * 24 * 60 * 60 * 1000
+		(!Number.isFinite(firstSubmission?.getTime()) ||
+			(firstSubmission?.getTime() ?? 0) > Date.now() ||
+			Date.now() - (firstSubmission?.getTime() ?? 0) >=
+				29 * 24 * 60 * 60 * 1000)
 	) {
 		throw new Error(
 			"Column's idempotency safety window may have expired; inspect the transfer manually.",
@@ -278,20 +281,37 @@ async function recordSubmissionFailure(
 	attempt: QueuedAttempt,
 	error: unknown,
 	outcomeUnknown: boolean,
+	expectedStatus: string,
 ): Promise<void> {
 	const message =
 		error instanceof Error ? error.message : "Provider outcome is unknown.";
-	await pool.query(
-		`UPDATE payout_attempts SET status = $2, error_message = $3,
+	const client = await pool.connect();
+	try {
+		await client.query("BEGIN");
+		const updated = await client.query(
+			`UPDATE payout_attempts SET status = $2, error_message = $3,
 		 unknown_since = CASE WHEN $2 = 'unknown' THEN COALESCE(unknown_since, now()) ELSE unknown_since END,
 		 updated_at = now()
-		 WHERE id = $1`,
-		[attempt.id, outcomeUnknown ? "unknown" : "failed", message],
-	);
-	if (!outcomeUnknown) {
-		await pool.query("UPDATE obligations SET status = 'due' WHERE id = $1", [
-			attempt.obligation_id,
-		]);
+		 WHERE id = $1 AND status = $4`,
+			[
+				attempt.id,
+				outcomeUnknown ? "unknown" : "failed",
+				message,
+				expectedStatus,
+			],
+		);
+		if (updated.rowCount === 1 && !outcomeUnknown) {
+			await client.query(
+				"UPDATE obligations SET status = 'due' WHERE id = $1",
+				[attempt.obligation_id],
+			);
+		}
+		await client.query("COMMIT");
+	} catch (cause) {
+		await client.query("ROLLBACK");
+		throw cause;
+	} finally {
+		client.release();
 	}
 }
 
@@ -343,52 +363,5 @@ async function recordPayoutSubmission(
 	}
 }
 
-export async function syncPayoutBatch(
-	pool: Pool,
-	batchId: string,
-	options: SyncPayoutOptions,
-): Promise<{ settled: number; returned: number; pending: number }> {
-	const attempts = await pool.query<{
-		id: string;
-		provider_transfer_id: string | null;
-	}>(
-		`SELECT id, provider_transfer_id FROM payout_attempts
-		 WHERE batch_id = $1 AND status IN ('initiated', 'submitted', 'settled')
-		   AND provider_status IS DISTINCT FROM 'completed'
-		 ORDER BY created_at, id`,
-		[batchId],
-	);
-	const result = { settled: 0, returned: 0, pending: 0 };
-	for (const attempt of attempts.rows) {
-		if (!attempt.provider_transfer_id) {
-			result.pending += 1;
-			continue;
-		}
-		const transfer = await getAchTransfer(
-			options.apiKey,
-			attempt.provider_transfer_id,
-			options.fetcher,
-		);
-		const status = transfer.status.toLowerCase();
-		await pool.query(
-			"UPDATE payout_attempts SET provider_status = $2, updated_at = now() WHERE id = $1",
-			[attempt.id, status],
-		);
-		if (status === "settled" || status === "completed") {
-			await resolvePayoutAttempt(pool, attempt.id, "settled");
-			result.settled += 1;
-		} else if (status === "returned" || status === "canceled") {
-			await resolvePayoutAttempt(
-				pool,
-				attempt.id,
-				"returned",
-				transfer.returnCode ?? (status === "canceled" ? "CANCELED" : undefined),
-			);
-			result.returned += 1;
-		} else {
-			result.pending += 1;
-		}
-	}
-	await refreshBatchStatus(pool, batchId);
-	return result;
-}
+export { syncPayoutBatch } from "./sync";
+export type { SyncPayoutOptions } from "./sync";

@@ -10,6 +10,8 @@ import {
 import { type FormEvent, useState } from "react";
 import { formatUsd } from "../lib/money";
 import { parseColumnReportJson } from "../lib/reconciliation";
+import { FundingReserveDemo } from "./FundingReserveDemo";
+import { ScenarioControls } from "./ScenarioControls";
 
 type Trace = ReturnType<typeof traceColumnEvidence>;
 const maxFileSize = 5_000_000;
@@ -106,26 +108,15 @@ export function ColumnEvidenceReplay() {
 				</p>
 			)}
 			{step !== null && (
-				<nav
-					className="column-evidence-controls"
-					aria-label="Synthetic walkthrough steps"
-				>
-					{demoSteps.map((item, index) => (
-						<button
-							key={item.title}
-							type="button"
-							className={
-								step === index ? "button primary small" : "button outline small"
-							}
-							aria-pressed={step === index}
-							onClick={() => setStep(index)}
-						>
-							{item.title}
-						</button>
-					))}
-				</nav>
+				<ScenarioControls
+					label="Synthetic walkthrough steps"
+					options={demoSteps.map((item) => item.title)}
+					selected={step}
+					onSelect={setStep}
+				/>
 			)}
 			{trace && <EvidenceResult trace={trace} synthetic={Boolean(fixture)} />}
+			<FundingReserveDemo />
 		</section>
 	);
 }

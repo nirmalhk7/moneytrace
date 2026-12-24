@@ -49,7 +49,7 @@ describe("database migrations", () => {
 			contractor_count: "3",
 			opening_cash: "1000000",
 			opening_unallocated: "1000000",
-			migration_count: "3",
+			migration_count: "4",
 			provider_status_column: "1",
 			provider_request_column: "1",
 		});
@@ -62,7 +62,7 @@ describe("database migrations", () => {
 			const result = await isolated.pool.query<{ count: string }>(
 				"SELECT count(*)::text AS count FROM schema_migrations",
 			);
-			expect(result.rows[0]?.count).toBe("3");
+			expect(result.rows[0]?.count).toBe("4");
 		} finally {
 			await isolated.cleanup();
 		}

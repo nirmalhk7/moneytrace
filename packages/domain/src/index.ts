@@ -32,3 +32,5 @@ export type {
 	ColumnReturnReplay,
 } from "./column-evidence";
 export { demoExpected, demoSteps } from "./column-evidence-demo";
+export { fundingEvidence, syntheticBalances } from "./funding-demo";
+export type { FundingEvent, ReserveAction } from "./funding-demo";

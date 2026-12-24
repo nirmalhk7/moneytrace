@@ -212,7 +212,9 @@ function registerReadRoutes(
 			   SELECT DISTINCT batch_id FROM payout_attempts
 			   WHERE $1 = 'column' AND provider_transfer_id IS NOT NULL
 			     AND status IN ('initiated', 'submitted', 'settled')
-			     AND provider_status IS DISTINCT FROM 'completed'
+			     AND (provider_status IS DISTINCT FROM 'completed' OR batch_id IN (
+			       SELECT id FROM payout_batches ORDER BY created_at DESC, id DESC LIMIT 10
+			     ))
 			 )
 			 SELECT pb.id, pb.status, pb.created_at AS "createdAt",
 			        sb.batch_id IS NOT NULL AS "canSync",

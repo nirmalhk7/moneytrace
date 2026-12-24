@@ -12,8 +12,11 @@ After cloning and running `pnpm install --frozen-lockfile`, run
 `pnpm demo:column`. This starts the web app and opens
 `http://127.0.0.1:5173/?demo=column` when port 5173 is free. For another port,
 use the local URL printed by Vite and add `?demo=column`.
-Choose **Run synthetic walkthrough**. The demo needs no PostgreSQL, Column key,
-or network requests to Column.
+Choose **Run synthetic walkthrough**. Below it, use **Synthetic funding and
+reserve** to compare pending, available, and returned funding; on available,
+simulate a hold, cancellation, and payout. The demo needs no PostgreSQL, Column
+key, or network requests to Column. The funding and reserve amounts are an
+in-memory model, not application journal entries.
 
 For the actual PostgreSQL journal, follow the repository's
 [local setup](../README.md#run-locally), open **Failure Lab**, and choose
@@ -90,7 +93,8 @@ deterministic, inspectable evidence for each result.
 
 ## Column capability matrix
 
-Official documentation reviewed December 21, 2026.
+Official documentation initially reviewed December 21, 2026; the additions
+below were checked December 24, 2026.
 
 | Capability | Coverage |
 | --- | --- |
@@ -100,3 +104,37 @@ Official documentation reviewed December 21, 2026.
 | [List events](https://docs.column.com/api/events/list-all-events) and [List webhook events](https://docs.column.com/api/events/list-all-webhook-events) | Documented backfill APIs. Files can be supplied manually. Authenticated pagination, fetch, and completeness remain unverified. |
 | [ACH returns](https://docs.column.com/api/ach-transfer/list-all-ach-returns/), [balance history](https://docs.column.com/api/bank-account/get-bank-account-summary-history), and [statements](https://docs.column.com/guides/statements/) | Documented independent sources for resolving difficult cases. This payout-level demo uses the more direct transaction report and event evidence. |
 | [Sandbox](https://docs.column.com/guides/sandbox-and-testing/) | Documented isolated `test_` keys, settlement simulation, and four simulated return codes. No authenticated run. For later testing, model forced settlement and R02 as separate sandbox transfers. Pricing, eligibility, and quotas remain unverified. |
+
+## Current boundary and audit notes
+
+The project only permits outbound ACH requests with a syntactically valid
+`test_` key. The provider uses the same hostname for sandbox and live keys;
+this local guard does not prove that a key is valid or that a sandbox account
+is enabled. Tests use mocked HTTP responses, not authenticated Column access.
+A submitted request records its first possible submission time and original
+parameters before the network call. Recovery is blocked after 29 days, or when
+that timestamp or request snapshot is absent; 429 responses use bounded
+exponential backoff with jitter and an exhausted 429 remains unknown. A process
+crash while an attempt is `submitting` still requires manual investigation.
+
+Column documents [returns after completion](https://docs.column.com/working-with-the-api/events-and-webhooks/)
+as rare (R06 or R31). Completed payouts remain eligible for manual sync. Return
+codes are extracted from nested `return_details`, and missing codes remain
+unknown; conflicting codes require review. Before posting, sync checks the
+transfer ID, bank account, amount and credit direction against the stored
+request; missing or contradictory evidence is held for manual review. This
+polling path is not durable
+webhook ingestion or automatic backfill. Recent completed batches can be synced
+from activity; an older batch can be synced by its saved batch ID. A paginated
+monitoring workflow is still needed.
+
+| Capability | Current implementation and limits |
+| --- | --- |
+| [Entities](https://docs.column.com/data-models/entity/), [accounts](https://docs.column.com/data-models/account/) and [counterparties](https://docs.column.com/data-models/counterparty/) | Existing payout setup accepts IDs. There is no automated read-only preflight or simulated entity and account provisioning. Sandbox documentation describes auto-verification; access, quotas and pricing remain unverified. |
+| [Two-legged ACH](https://docs.column.com/guides/two-legged-transactions/) | Browser-only synthetic scenario models pending funding, matched funds-available evidence, duplicate and reordered events, and a returned debit blocking a mock payout. It does not initiate or authenticate transfers. Pricing and eligibility unknown. |
+| [Book transfers and holds](https://docs.column.com/guides/book-transfers-and-holds/) | Browser-only synthetic $20 hold and cancellation model separately tracks available and holding amounts. It does not post to the application ledger or call Column. Incoming external ACH debits can draw held funds. Pricing and eligibility unknown. |
+| [Events, webhook signatures and delivery history](https://docs.column.com/working-with-the-api/events-and-webhooks/) | Offline supplied event files only; no signed raw-body endpoint, durable inbox, authenticated pagination or crash recovery. Events can be delayed, duplicated and reordered. |
+| [ACH returns](https://docs.column.com/api/ach-transfer/list-all-ach-returns/) | Offline replay and manual transfer sync; no authenticated return lookup, NOC or disputed-return workflow. |
+| [Transaction reports](https://docs.column.com/guides/reporting/) and [activities](https://docs.column.com/api/bank-account/list-bank-account-activities/) | JSON transaction report comparison covers selected available-balance evidence, not complete pagination, report completeness, timezone coverage, or all pending, locked and holding buckets. |
+| [Simulation](https://docs.column.com/guides/sandbox-and-testing/) | Funding, settlement and selected return simulations are documented; none were executed against Column in this change. Access, pricing and quotas are unverified. |
+| [Wires](https://docs.column.com/domestic-wire/), [realtime payments](https://docs.column.com/realtime-payments/), [checks](https://docs.column.com/checks/), [cards](https://docs.column.com/card-issuing/), [loans](https://docs.column.com/loans/) and [local transfers](https://docs.column.com/local-transfers/) | Outside the contractor ACH workflow; availability, eligibility and pricing have not been verified. No provider behavior is claimed. |

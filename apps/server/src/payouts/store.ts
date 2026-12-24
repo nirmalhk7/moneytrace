@@ -96,7 +96,7 @@ async function recordPayoutResolution(
 	await client.query(
 		`UPDATE payout_attempts SET status = $2, return_code = $3, updated_at = now()
 		 WHERE id = $1`,
-		[attemptId, result, result === "returned" ? (returnCode ?? "R01") : null],
+		[attemptId, result, result === "returned" ? (returnCode ?? null) : null],
 	);
 	await client.query("UPDATE obligations SET status = $2 WHERE id = $1", [
 		row.obligation_id,
@@ -221,6 +221,7 @@ export async function resolvePayoutAttempt(
 	attemptId: string,
 	result: "settled" | "returned",
 	returnCode?: string | undefined,
+	allowLateReturn = true,
 ): Promise<void> {
 	const client = await pool.connect();
 	let batchId: string | undefined;
@@ -236,6 +237,11 @@ export async function resolvePayoutAttempt(
 			throw new Error("Payout attempt not found.");
 		}
 		batchId = row.batch_id;
+		if (result === "returned" && row.status === "settled" && !allowLateReturn) {
+			throw new Error(
+				"A cancellation after settlement requires manual review.",
+			);
+		}
 		if (row.status !== result) {
 			await recordPayoutResolution(client, attemptId, row, result, returnCode);
 		}
