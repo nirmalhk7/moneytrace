@@ -125,11 +125,11 @@ Column documents [returns after completion](https://docs.column.com/working-with
 as rare (R06 or R31). Completed payouts remain eligible for manual sync. Return
 codes are extracted from nested `return_details`, and missing codes remain
 unknown; conflicting codes require review. Before posting, sync checks the
-transfer ID, bank account, amount, USD currency and credit direction against the stored
-request; missing or contradictory evidence is held for manual review. This
-polling path is separate from the durable webhook inbox and explicit, paginated
-backfill. Recent completed batches can be synced from activity; an older batch
-can be synced by its saved batch ID.
+transfer ID, bank account, amount, USD currency and credit direction against
+the stored request; missing or contradictory evidence is held for manual review.
+This polling path is separate from the durable webhook inbox and explicit,
+paginated backfill. Recent completed batches can be synced from activity; an
+older batch can be synced by its saved batch ID.
 
 | Capability | Current implementation and limits |
 | --- | --- |
