@@ -139,17 +139,19 @@ export async function createPayoutBatch(
 			(sum, obligation) => sum + BigInt(obligation.amount_minor),
 			0n,
 		);
-		const bankCash = await client.query<{ balance: string }>(
-			`SELECT COALESCE(sum(debit_minor - credit_minor), 0)::text AS balance
-       FROM ledger_entries WHERE account = 'bank_cash'`,
-		);
-		const reserved = await client.query<{ amount: string }>(
-			`SELECT COALESCE(sum(amount_minor), 0)::text AS amount
-       FROM payout_attempts WHERE status IN ('queued', 'submitting', 'unknown', 'initiated', 'submitted')`,
+		const balances = await client.query<{
+			bank_cash: string;
+			reserved_cash: string;
+		}>(
+			`SELECT
+			   (SELECT COALESCE(sum(debit_minor - credit_minor), 0)::text
+			    FROM ledger_entries WHERE account = 'bank_cash') AS bank_cash,
+			   (SELECT COALESCE(sum(amount_minor), 0)::text FROM payout_attempts
+			    WHERE status IN ('queued', 'submitting', 'unknown', 'initiated', 'submitted')) AS reserved_cash`,
 		);
 		const available =
-			BigInt(bankCash.rows[0]?.balance ?? "0") -
-			BigInt(reserved.rows[0]?.amount ?? "0");
+			BigInt(balances.rows[0]?.bank_cash ?? "0") -
+			BigInt(balances.rows[0]?.reserved_cash ?? "0");
 
 		if (requested > available) {
 			throw new Error("Insufficient available bank cash.");
@@ -251,7 +253,29 @@ export async function refreshBatchStatus(
 	pool: Pool,
 	batchId: string,
 ): Promise<void> {
-	await pool.query(
+	const client = await pool.connect();
+	try {
+		await client.query("BEGIN");
+		await refreshBatchStatusInTransaction(client, batchId);
+		await client.query("COMMIT");
+	} catch (error) {
+		await client.query("ROLLBACK");
+		throw error;
+	} finally {
+		client.release();
+	}
+}
+
+export async function refreshBatchStatusInTransaction(
+	client: PoolClient,
+	batchId: string,
+): Promise<void> {
+	// Read attempt statuses after any earlier refresh releases its batch lock.
+	await client.query(
+		"SELECT id FROM payout_batches WHERE id = $1 FOR NO KEY UPDATE",
+		[batchId],
+	);
+	await client.query(
 		`UPDATE payout_batches SET status = CASE
 		   WHEN EXISTS (
 		     SELECT 1 FROM payout_attempts

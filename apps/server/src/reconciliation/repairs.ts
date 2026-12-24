@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 
 import { createBalancedJournal } from "@money-trace/domain";
-import { refreshBatchStatus } from "../payouts/store";
+import { refreshBatchStatusInTransaction } from "../payouts/store";
 
 interface RepairEvidenceRow {
 	attempt_id: string;
@@ -80,49 +80,48 @@ export async function repairSettledPayoutLedger(
 			 WHERE source_type = 'payout_settled' AND source_id = $1`,
 			[row.attempt_id],
 		);
-		if (settledJournal.rowCount) {
-			await markPayoutSettled(client, row.attempt_id, row.obligation_id);
-			await client.query("COMMIT");
-			await refreshBatchStatus(pool, row.batch_id);
-			return {
-				repaired: false,
-				alreadyRepaired: true,
-				transferId: row.transfer_id,
-			};
-		}
-
-		const amount = BigInt(row.amount_minor);
-		const submittedJournal = await client.query<{ id: string }>(
-			`SELECT id FROM ledger_journals
-			 WHERE source_type = 'payout_submitted' AND source_id = $1`,
-			[row.attempt_id],
-		);
-		if (!submittedJournal.rowCount) {
-			await insertJournal(client, row.attempt_id, row.obligation_id, {
-				sourceType: "payout_submitted",
-				lines: [
-					{ account: "contractor_payable", debit: amount, credit: 0n },
-					{ account: "money_in_transit", debit: 0n, credit: amount },
-				],
-			});
-		}
-		await insertJournal(client, row.attempt_id, row.obligation_id, {
-			sourceType: "payout_settled",
-			lines: [
-				{ account: "money_in_transit", debit: amount, credit: 0n },
-				{ account: "bank_cash", debit: 0n, credit: amount },
-			],
-		});
+		const needsRepair = !settledJournal.rowCount;
+		if (needsRepair) await repairSettlementJournals(client, row);
 		await markPayoutSettled(client, row.attempt_id, row.obligation_id);
+		await refreshBatchStatusInTransaction(client, row.batch_id);
 		await client.query("COMMIT");
-		await refreshBatchStatus(pool, row.batch_id);
-		return { repaired: true, transferId: row.transfer_id };
+		return needsRepair
+			? { repaired: true, transferId: row.transfer_id }
+			: { repaired: false, alreadyRepaired: true, transferId: row.transfer_id };
 	} catch (error) {
 		await client.query("ROLLBACK");
 		throw error;
 	} finally {
 		client.release();
 	}
+}
+
+async function repairSettlementJournals(
+	client: PoolClient,
+	row: RepairEvidenceRow,
+): Promise<void> {
+	const amount = BigInt(row.amount_minor);
+	const submittedJournal = await client.query<{ id: string }>(
+		`SELECT id FROM ledger_journals
+		 WHERE source_type = 'payout_submitted' AND source_id = $1`,
+		[row.attempt_id],
+	);
+	if (!submittedJournal.rowCount) {
+		await insertJournal(client, row.attempt_id, row.obligation_id, {
+			sourceType: "payout_submitted",
+			lines: [
+				{ account: "contractor_payable", debit: amount, credit: 0n },
+				{ account: "money_in_transit", debit: 0n, credit: amount },
+			],
+		});
+	}
+	await insertJournal(client, row.attempt_id, row.obligation_id, {
+		sourceType: "payout_settled",
+		lines: [
+			{ account: "money_in_transit", debit: amount, credit: 0n },
+			{ account: "bank_cash", debit: 0n, credit: amount },
+		],
+	});
 }
 
 async function markPayoutSettled(

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 
+import { buildApp } from "../src/app";
 import { migrate } from "../src/database/migrate";
 import { approveJob, createDraftJob } from "../src/jobs/store";
 import { createPayoutBatch, resolvePayoutAttempt } from "../src/payouts/store";
@@ -361,14 +362,17 @@ describe("payout batch creation", () => {
 		const obligationId = await createDueObligation();
 		const batch = await createPayoutBatch(pool, [obligationId]);
 		const attemptId = batch.attempts[0]?.id ?? "missing-attempt";
-		await pool.query(
-			"UPDATE payout_attempts SET status = 'settled', provider_transfer_id = 'acht_late_return' WHERE id = $1",
-			[attemptId],
-		);
+		await submitPayoutBatch(pool, batch.id, {
+			mode: "replay",
+			outcome: "settled",
+		});
+		for (let index = 0; index < 10; index += 1) {
+			await createPayoutBatch(pool, [await createDueObligation(100n)]);
+		}
 		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
 			new Response(
 				JSON.stringify({
-					id: "acht_late_return",
+					id: `replay_${attemptId}`,
 					status: "returned",
 					return_code: "R29",
 				}),
@@ -376,18 +380,37 @@ describe("payout batch creation", () => {
 			),
 		);
 
-		const synced = await syncPayoutBatch(pool, batch.id, {
-			apiKey: "test_column_key",
-			fetcher,
+		const app = buildApp(pool, {
+			bankMode: "column",
+			columnApiKey: "test_column_key",
+			columnFetcher: fetcher,
 		});
-		const attempt = await pool.query<{ status: string }>(
-			"SELECT status FROM payout_attempts WHERE id = $1",
-			[attemptId],
-		);
-
-		expect(fetcher).toHaveBeenCalledOnce();
-		expect(synced).toEqual({ settled: 0, returned: 1, pending: 0 });
-		expect(attempt.rows[0]?.status).toBe("returned");
+		try {
+			const overview = await app.inject({
+				method: "GET",
+				url: "/api/overview",
+			});
+			expect(overview.json().batches).toContainEqual(
+				expect.objectContaining({
+					id: batch.id,
+					status: "completed",
+					canSync: true,
+				}),
+			);
+			const synced = await app.inject({
+				method: "POST",
+				url: `/api/payout-batches/${batch.id}/sync`,
+			});
+			const attempt = await pool.query<{ status: string }>(
+				"SELECT status FROM payout_attempts WHERE id = $1",
+				[attemptId],
+			);
+			expect(fetcher).toHaveBeenCalledOnce();
+			expect(synced.json()).toEqual({ settled: 0, returned: 1, pending: 0 });
+			expect(attempt.rows[0]?.status).toBe("returned");
+		} finally {
+			await app.close();
+		}
 	});
 
 	it("uses original Column transfer details when recovering an unknown request", async () => {
@@ -429,6 +452,67 @@ describe("payout batch creation", () => {
 		expect(requests[1]?.get("description")).toBe(
 			requests[0]?.get("description"),
 		);
+	});
+
+	it("reserves an ambiguously accepted Column submission and recovers the same attempt", async () => {
+		const obligationId = await createDueObligation();
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(
+				Response.json({ message: "Gateway timeout" }, { status: 504 }),
+			)
+			.mockResolvedValueOnce(
+				Response.json(
+					{ message: "Retry authentication rejected" },
+					{ status: 401 },
+				),
+			)
+			.mockResolvedValueOnce(
+				Response.json(
+					{ id: "acht_recovered_gateway", status: "initiated" },
+					{ status: 201 },
+				),
+			);
+		const app = buildApp(pool, {
+			bankMode: "column",
+			columnApiKey: "test_column_key",
+			columnBankAccountId: "bacc_demo",
+			columnFetcher: fetcher,
+		});
+		try {
+			const submitted = await app.inject({
+				method: "POST",
+				url: "/api/payout-batches",
+				payload: { obligationIds: [obligationId] },
+			});
+			expect(submitted.statusCode).toBe(201);
+			expect(fetcher).toHaveBeenCalledOnce();
+			const state = await app.inject({ method: "GET", url: "/api/overview" });
+			const obligation = state
+				.json()
+				.obligations.find((row: { id: string }) => row.id === obligationId);
+			expect(obligation).toMatchObject({
+				status: "in_progress",
+				latestAttemptStatus: "unknown",
+				latestError: "Gateway timeout",
+			});
+			const recoveryRequest = {
+				method: "POST" as const,
+				url: `/api/payout-attempts/${obligation.latestAttemptId}/recover`,
+			};
+			const uncertain = await app.inject(recoveryRequest);
+			expect(uncertain.json()).toEqual({ status: "unknown" });
+			const recovered = await app.inject(recoveryRequest);
+			expect(recovered.json()).toEqual({ status: "submitted" });
+			expect(fetcher).toHaveBeenCalledTimes(3);
+			const keys = fetcher.mock.calls.map(([, init]) =>
+				new Headers(init?.headers).get("idempotency-key"),
+			);
+			expect(keys[0]).toBeTruthy();
+			expect(new Set(keys).size).toBe(1);
+		} finally {
+			await app.close();
+		}
 	});
 
 	it("prevents parallel submitters from sending a transfer twice", async () => {

@@ -50,6 +50,7 @@ export interface PayoutAttempt {
 export interface PayoutBatch {
 	id: string;
 	status: string;
+	canSync: boolean;
 	createdAt: string;
 	attempts: PayoutAttempt[];
 }
