@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import "@radix-ui/themes/styles.css";
 import "./styles.css";
 import { ActionNotices } from "./components/ActionNotices";
+import { ActivityEvidencePanel } from "./components/ActivityEvidencePanel";
 import { ActivityPanel } from "./components/ActivityPanel";
 import { BucketReportAudit } from "./components/BucketReportAudit";
 import { ColumnBackfillPanel } from "./components/ColumnBackfillPanel";
@@ -311,6 +312,7 @@ function App() {
 							<>
 								<ColumnBackfillPanel />
 								<ColumnEvidenceLookup />
+								<ActivityEvidencePanel />
 							</>
 						)}
 						<ContractorMappings

@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { useEvidenceRequest } from "../hooks/useEvidenceRequest";
 import { request } from "../lib/api";
+import { downloadJson } from "../lib/download";
 
 type Backfill = {
 	id: string;
@@ -25,51 +27,31 @@ export function ColumnBackfillPanel() {
 	const [to, setTo] = useState("");
 	const [runId, setRunId] = useState("");
 	const [run, setRun] = useState<Backfill | null>(null);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
+	const { busy, error, perform, createRun } = useEvidenceRequest();
 	async function create() {
-		setBusy(true);
-		setError("");
-		try {
-			const result = await request<{ id: string }>("/api/column/backfills", {
-				method: "POST",
-				body: JSON.stringify({
-					transferId: transferId.trim(),
-					from: from.trim(),
-					to: to.trim(),
-				}),
-			});
+		const result = await createRun(
+			"/api/column/backfills",
+			{ transferId: transferId.trim(), from: from.trim(), to: to.trim() },
+			"Unable to start backfill.",
+		);
+		if (result) {
 			setRunId(result.id);
 			setRun(null);
-		} catch (cause) {
-			setError(
-				cause instanceof Error ? cause.message : "Unable to start backfill.",
-			);
-		} finally {
-			setBusy(false);
 		}
 	}
 	async function advance() {
-		setBusy(true);
-		setError("");
-		try {
+		const result = await perform(async () => {
 			await request(
 				`/api/column/backfills/${encodeURIComponent(runId.trim())}/advance`,
 				{ method: "POST" },
 			);
-			setRun(
-				await request<Backfill>(
-					`/api/column/backfills/${encodeURIComponent(runId.trim())}`,
-				),
+			return request<Backfill>(
+				`/api/column/backfills/${encodeURIComponent(runId.trim())}`,
 			);
-		} catch (cause) {
-			setError(
-				cause instanceof Error ? cause.message : "Unable to fetch page.",
-			);
-		} finally {
-			setBusy(false);
-		}
+		}, "Unable to fetch page.");
+		if (result) setRun(result);
 	}
+
 	return (
 		<section className="panel" aria-labelledby="backfill-title">
 			<div className="section-kicker">READ-ONLY SANDBOX EVENT API</div>
@@ -140,34 +122,52 @@ export function ColumnBackfillPanel() {
 					{error}
 				</p>
 			)}
-			{run && (
-				<div>
-					<p>
-						{run.complete
-							? "Requested window paged to completion"
-							: "More pages remain"}{" "}
-						· {run.pages} pages · {run.eventCount} observations
-					</p>
-					<p>
-						Review outcomes are not proof of provider completeness or
-						authenticity. The latest 100 observations for this transfer may
-						include webhooks and other runs.
-					</p>
-					<ul>
-						{run.events.map((event) => (
-							<li key={event.id}>
-								{event.type} · {event.disposition}
-								{event.disputed ? " · conflicting ID" : ""}
-								{event.reason ? ` · ${event.reason}` : ""}
-								{event.nocChangeCode ? ` · NOC ${event.nocChangeCode}` : ""}
-								{event.returnCodes?.length
-									? ` · ${event.returnCodes.join(", ")}`
-									: ""}
-							</li>
-						))}
-					</ul>
-				</div>
-			)}
+			{run && <BackfillResults run={run} />}
 		</section>
+	);
+}
+
+function BackfillResults({ run }: { run: Backfill }) {
+	return (
+		<div>
+			<button
+				type="button"
+				className="button outline"
+				onClick={() =>
+					downloadJson(`event-review-${run.id}.json`, {
+						source: "sandbox-events-unverified",
+						scope: run,
+						disclaimer:
+							"Only displayed observations are exported; no authentication or completeness is established, and this does not release quarantine.",
+					})
+				}
+			>
+				Export visible review evidence
+			</button>
+			<p>
+				{run.complete
+					? "Requested window paged to completion"
+					: "More pages remain"}{" "}
+				· {run.pages} pages · {run.eventCount} observations
+			</p>
+			<p>
+				Review outcomes are not proof of provider completeness or authenticity.
+				The latest 100 observations for this transfer may include webhooks and
+				other runs.
+			</p>
+			<ul>
+				{run.events.map((event) => (
+					<li key={event.id}>
+						{event.type} · {event.disposition}
+						{event.disputed ? " · conflicting ID" : ""}
+						{event.reason ? ` · ${event.reason}` : ""}
+						{event.nocChangeCode ? ` · NOC ${event.nocChangeCode}` : ""}
+						{event.returnCodes?.length
+							? ` · ${event.returnCodes.join(", ")}`
+							: ""}
+					</li>
+				))}
+			</ul>
+		</div>
 	);
 }

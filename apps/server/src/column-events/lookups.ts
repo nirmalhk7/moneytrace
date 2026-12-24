@@ -103,6 +103,114 @@ type Run = {
 	created_to: Date | null;
 	pages: number;
 };
+type LookupPage = {
+	observed: z.infer<typeof object>[];
+	state: "complete" | "uncertain";
+	reason: string | null;
+};
+function lookupPath(run: Run): string {
+	const query = new URLSearchParams({ limit: "100" });
+	if (run.kind === "returns") {
+		if (!run.created_from || !run.created_to)
+			throw new Error("Lookup time window is missing.");
+		query.set("created.gte", run.created_from.toISOString());
+		query.set("created.lte", run.created_to.toISOString());
+		return `/transfers/ach/returns?${query}`;
+	}
+	if (!run.event_id) throw new Error("Lookup event is missing.");
+	return `/webhook-deliveries/event/${encodeURIComponent(run.event_id)}?${query}`;
+}
+function parseLookupPage(run: Run, body: unknown): LookupPage {
+	let rows: z.infer<typeof object>[];
+	let hasMore: boolean | undefined;
+	if (run.kind === "returns") {
+		const page = pages.returns.parse(body);
+		if (
+			page.ach_returns.some(
+				(row) =>
+					!run.created_from ||
+					!run.created_to ||
+					Date.parse(row.created_at) < run.created_from.getTime() ||
+					Date.parse(row.created_at) > run.created_to.getTime(),
+			)
+		)
+			throw new Error("Return evidence falls outside the requested window.");
+		rows = page.ach_returns;
+		hasMore = page.has_more;
+	} else {
+		const page = pages.deliveries.parse(body);
+		if (page.webhook_deliveries.some((row) => row.event.id !== run.event_id))
+			throw new Error("Delivery evidence belongs to a different event.");
+		rows = page.webhook_deliveries;
+		hasMore = page.has_more;
+	}
+	const ids = rows.flatMap((row) => (row.id ? [row.id] : []));
+	const repeated = new Set(ids).size !== ids.length;
+	// The documented objects do not identify the cursor field; do not infer it.
+	const state = !repeated && hasMore === false ? "complete" : "uncertain";
+	const reason =
+		state === "uncertain"
+			? repeated
+				? "Provider response repeated a cursor or ID; review manually."
+				: "Provider response did not supply both a completeness indicator and a usable next cursor; review manually."
+			: null;
+	const observed =
+		run.kind === "returns"
+			? rows.filter((row) => row.ach_transfer_id === run.transfer_id)
+			: rows;
+	return { observed, state, reason };
+}
+async function saveLookupPage(
+	pool: Pool,
+	id: string,
+	lease: string,
+	run: Run,
+	page: LookupPage,
+) {
+	const client = await pool.connect();
+	try {
+		await client.query("BEGIN");
+		const active = await client.query(
+			"SELECT 1 FROM column_evidence_lookups WHERE id=$1 AND lease_id=$2 AND lease_until>now() FOR UPDATE",
+			[id, lease],
+		);
+		if (!active.rowCount)
+			throw new Error("Lookup lease expired; retry the page.");
+		if (
+			run.kind === "returns" &&
+			(page.observed.length > 0 || page.state === "uncertain")
+		) {
+			await client.query(
+				"SELECT o.id FROM payout_attempts pa JOIN obligations o ON o.id=pa.obligation_id WHERE pa.provider_transfer_id=$1 FOR UPDATE OF o",
+				[run.transfer_id],
+			);
+			await client.query(
+				"INSERT INTO column_evidence_lookup_reviews (run_id,transfer_id,reason) VALUES ($1,$2,$3)",
+				[
+					id,
+					run.transfer_id,
+					page.state === "uncertain"
+						? "Return lookup is incomplete; manual review is required before payout or ledger changes."
+						: "Return lookup evidence requires manual review before payout or ledger changes.",
+				],
+			);
+		}
+		await client.query(
+			"INSERT INTO column_evidence_lookup_pages (run_id,page_number,observed) VALUES ($1,$2,$3::jsonb)",
+			[id, run.pages + 1, JSON.stringify(page.observed)],
+		);
+		await client.query(
+			"UPDATE column_evidence_lookups SET state=$3,reason=$4,pages=pages+1,lease_id=NULL,lease_until=NULL WHERE id=$1 AND lease_id=$2",
+			[id, lease, page.state, page.reason],
+		);
+		await client.query("COMMIT");
+	} catch (error) {
+		await client.query("ROLLBACK");
+		throw error;
+	} finally {
+		client.release();
+	}
+}
 export async function advanceLookup(
 	pool: Pool,
 	id: string,
@@ -122,21 +230,9 @@ export async function advanceLookup(
 			"Lookup is complete, uncertain, busy, missing, or belongs to another sandbox key.",
 		);
 	try {
-		const query = new URLSearchParams({ limit: "100" });
-		let path: string;
-		if (run.kind === "returns") {
-			if (!run.created_from || !run.created_to)
-				throw new Error("Lookup time window is missing.");
-			query.set("created.gte", run.created_from.toISOString());
-			query.set("created.lte", run.created_to.toISOString());
-			path = "/transfers/ach/returns";
-		} else {
-			if (!run.event_id) throw new Error("Lookup event is missing.");
-			path = `/webhook-deliveries/event/${encodeURIComponent(run.event_id)}`;
-		}
 		const response = await fetchWithRateLimitRetry(
 			fetcher,
-			`https://api.column.com${path}?${query}`,
+			`https://api.column.com${lookupPath(run)}`,
 			{
 				method: "GET",
 				headers: {
@@ -147,86 +243,8 @@ export async function advanceLookup(
 		);
 		if (!response.ok)
 			throw new Error(`Column evidence lookup failed (${response.status}).`);
-		const body: unknown = await response.json();
-		let rows: z.infer<typeof object>[];
-		let hasMore: boolean | undefined;
-		if (run.kind === "returns") {
-			const page = pages.returns.parse(body);
-			if (
-				page.ach_returns.some(
-					(row) =>
-						!run.created_from ||
-						!run.created_to ||
-						Date.parse(row.created_at) < run.created_from.getTime() ||
-						Date.parse(row.created_at) > run.created_to.getTime(),
-				)
-			)
-				throw new Error("Return evidence falls outside the requested window.");
-			rows = page.ach_returns;
-			hasMore = page.has_more;
-		} else {
-			const page = pages.deliveries.parse(body);
-			if (page.webhook_deliveries.some((x) => x.event.id !== run.event_id))
-				throw new Error("Delivery evidence belongs to a different event.");
-			rows = page.webhook_deliveries;
-			hasMore = page.has_more;
-		}
-		const rowIds = rows.flatMap((row) => (row.id ? [row.id] : []));
-		const repeated = new Set(rowIds).size !== rowIds.length;
-		// The published response objects do not identify a delivery/return cursor
-		// field, although the endpoint documents cursor parameters. Never infer it.
-		const state = !repeated && hasMore === false ? "complete" : "uncertain";
-		const reason =
-			state === "uncertain"
-				? repeated
-					? "Provider response repeated a cursor or ID; review manually."
-					: "Provider response did not supply both a completeness indicator and a usable next cursor; review manually."
-				: null;
-		const observed =
-			run.kind === "returns"
-				? rows.filter((row) => row.ach_transfer_id === run.transfer_id)
-				: rows;
-		const client = await pool.connect();
-		try {
-			await client.query("BEGIN");
-			const active = await client.query(
-				"SELECT 1 FROM column_evidence_lookups WHERE id=$1 AND lease_id=$2 AND lease_until>now() FOR UPDATE",
-				[id, lease],
-			);
-			if (!active.rowCount)
-				throw new Error("Lookup lease expired; retry the page.");
-			if (run.kind === "returns" && observed.length > 0) {
-				// A return lookup is independent evidence, not authority to post a
-				// ledger change. Quarantine until an operator can reconcile it.
-				await client.query(
-					`SELECT o.id FROM payout_attempts pa JOIN obligations o ON o.id=pa.obligation_id
-					WHERE pa.provider_transfer_id=$1 FOR UPDATE OF o`,
-					[run.transfer_id],
-				);
-				await client.query(
-					"INSERT INTO column_evidence_lookup_reviews (run_id,transfer_id,reason) VALUES ($1,$2,$3)",
-					[
-						id,
-						run.transfer_id,
-						"Return lookup evidence requires manual review before payout or ledger changes.",
-					],
-				);
-			}
-			await client.query(
-				"INSERT INTO column_evidence_lookup_pages (run_id,page_number,observed) VALUES ($1,$2,$3::jsonb)",
-				[id, run.pages + 1, JSON.stringify(observed)],
-			);
-			await client.query(
-				"UPDATE column_evidence_lookups SET state=$3,reason=$4,pages=pages+1,lease_id=NULL,lease_until=NULL WHERE id=$1 AND lease_id=$2",
-				[id, lease, state, reason],
-			);
-			await client.query("COMMIT");
-		} catch (error) {
-			await client.query("ROLLBACK");
-			throw error;
-		} finally {
-			client.release();
-		}
+		const page = parseLookupPage(run, await response.json());
+		await saveLookupPage(pool, id, lease, run, page);
 		return getLookup(pool, id, apiKey);
 	} catch (error) {
 		await pool.query(

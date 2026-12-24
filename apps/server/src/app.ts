@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
 
+import { registerActivityRoutes } from "./column-events/activity-routes";
 import { registerColumnWebhook } from "./column-events/routes";
 import { migrate } from "./database/migrate";
 import { createFundingReserveLab } from "./incidents/funding-reserve";
@@ -24,6 +25,7 @@ import {
 } from "./reconciliation/store";
 
 export interface AppConfig {
+	localEvidenceTools?: boolean | undefined;
 	bankMode: "replay" | "column";
 	columnApiKey?: string | undefined;
 	columnBankAccountId?: string | undefined;
@@ -101,6 +103,7 @@ export function buildApp(pool: Pool, config: AppConfig): FastifyInstance {
 	});
 
 	registerColumnWebhook(app, pool, config);
+	registerActivityRoutes(app, pool, config);
 	registerReadRoutes(app, pool, config);
 	registerJobRoutes(app, pool);
 	registerPayoutRoutes(app, pool, config);
@@ -570,6 +573,7 @@ export async function startServer(): Promise<FastifyInstance> {
 			: new Pool({ connectionString: directDatabaseUrl });
 	const app = buildApp(pool, {
 		bankMode: process.env.BANK_MODE === "column" ? "column" : "replay",
+		localEvidenceTools: process.env.LOCAL_EVIDENCE_TOOLS === "true",
 		columnApiKey: process.env.COLUMN_API_KEY,
 		columnBankAccountId: process.env.COLUMN_BANK_ACCOUNT_ID,
 		columnWebhookSecret: process.env.COLUMN_WEBHOOK_SECRET,

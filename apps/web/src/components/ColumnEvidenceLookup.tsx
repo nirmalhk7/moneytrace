@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { useEvidenceRequest } from "../hooks/useEvidenceRequest";
 import { request } from "../lib/api";
+import { downloadJson } from "../lib/download";
 
 type Lookup = {
 	id: string;
@@ -20,75 +22,32 @@ export function ColumnEvidenceLookup() {
 	const [to, setTo] = useState("");
 	const [runId, setRunId] = useState("");
 	const [run, setRun] = useState<Lookup | null>(null);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
+	const { busy, error, setError, perform, createRun } = useEvidenceRequest();
 	function resetLookup() {
 		setRun(null);
 		setRunId("");
 		setError("");
 	}
 	async function create() {
-		setBusy(true);
-		setError("");
-		try {
-			const input =
-				kind === "returns"
-					? {
-							kind,
-							transferId: transferId.trim(),
-							from: from.trim(),
-							to: to.trim(),
-						}
-					: { kind, transferId: transferId.trim(), eventId: eventId.trim() };
-			const result = await request<{ id: string }>("/api/column/lookups", {
-				method: "POST",
-				body: JSON.stringify(input),
-			});
+		const input = lookupInput({ kind, transferId, eventId, from, to });
+		const result = await createRun(
+			"/api/column/lookups",
+			input,
+			"Could not start lookup.",
+		);
+		if (result) {
 			setRunId(result.id);
 			setRun(null);
-		} catch (cause) {
-			setError(
-				cause instanceof Error ? cause.message : "Could not start lookup.",
-			);
-		} finally {
-			setBusy(false);
 		}
 	}
-	async function advance() {
-		setBusy(true);
-		setError("");
-		try {
-			setRun(
-				await request<Lookup>(
-					`/api/column/lookups/${encodeURIComponent(runId.trim())}/advance`,
-					{ method: "POST" },
-				),
-			);
-		} catch (cause) {
-			setError(
-				cause instanceof Error ? cause.message : "Could not fetch evidence.",
-			);
-		} finally {
-			setBusy(false);
-		}
+	async function read(advance: boolean) {
+		const result = await perform(
+			() => readLookup(runId, advance),
+			"Could not load evidence.",
+		);
+		if (result) setRun(result);
 	}
-	async function load() {
-		setBusy(true);
-		setError("");
-		try {
-			setRun(
-				await request<Lookup>(
-					`/api/column/lookups/${encodeURIComponent(runId.trim())}`,
-				),
-			);
-		} catch (cause) {
-			setError(
-				cause instanceof Error ? cause.message : "Could not load evidence.",
-			);
-		} finally {
-			setBusy(false);
-		}
-	}
+
 	return (
 		<section className="panel" aria-labelledby="lookup-title">
 			<div className="section-kicker">READ-ONLY SANDBOX EVIDENCE</div>
@@ -198,7 +157,7 @@ export function ColumnEvidenceLookup() {
 				className="button outline"
 				type="button"
 				disabled={busy || !runId.trim()}
-				onClick={() => void load()}
+				onClick={() => void read(false)}
 			>
 				Load saved evidence
 			</button>{" "}
@@ -208,7 +167,7 @@ export function ColumnEvidenceLookup() {
 				disabled={
 					busy || !runId.trim() || Boolean(run && run.state !== "ready")
 				}
-				onClick={() => void advance()}
+				onClick={() => void read(true)}
 			>
 				Fetch evidence
 			</button>
@@ -217,33 +176,73 @@ export function ColumnEvidenceLookup() {
 					{error}
 				</p>
 			)}
-			{run && (
-				<div>
-					<p>
-						{run.kind} for {run.transferId} · {run.state} · {run.pages} pages.{" "}
-						{run.reason}
-					</p>
-					{run.reviewReason && <p role="alert">{run.reviewReason}</p>}
-					<p>
-						Return disputes and changes to beneficiary details require operator
-						review. Evidence does not change payout or ledger state.
-					</p>
-					{run.evidence.map((page) => (
-						<div key={page.page}>
-							<h3>Page {page.page}</h3>
-							{page.observed.length === 0 ? (
-								<p>No matching records on this page.</p>
-							) : (
-								<pre
-									style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-								>
-									{JSON.stringify(page.observed, null, 2)}
-								</pre>
-							)}
-						</div>
-					))}
-				</div>
-			)}
+			{run && <LookupResults run={run} />}
 		</section>
+	);
+}
+
+function LookupResults({ run }: { run: Lookup }) {
+	return (
+		<div>
+			<button
+				type="button"
+				className="button outline"
+				onClick={() =>
+					downloadJson(`lookup-review-${run.id}.json`, {
+						source: "sandbox-lookup-unverified",
+						scope: run,
+						disclaimer:
+							"This export may contain provider data. It does not prove completeness or release quarantine.",
+					})
+				}
+			>
+				Export lookup review evidence
+			</button>
+			<p>
+				{run.kind} for {run.transferId} · {run.state} · {run.pages} pages.{" "}
+				{run.reason}
+			</p>
+			{run.reviewReason && <p role="alert">{run.reviewReason}</p>}
+			<p>
+				Return disputes and changes to beneficiary details require operator
+				review. Evidence does not change payout or ledger state.
+			</p>
+			{run.evidence.map((page) => (
+				<div key={page.page}>
+					<h3>Page {page.page}</h3>
+					{page.observed.length === 0 ? (
+						<p>No matching records on this page.</p>
+					) : (
+						<pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+							{JSON.stringify(page.observed, null, 2)}
+						</pre>
+					)}
+				</div>
+			))}
+		</div>
+	);
+}
+
+function lookupInput(input: {
+	kind: "returns" | "deliveries";
+	transferId: string;
+	eventId: string;
+	from: string;
+	to: string;
+}) {
+	const transferId = input.transferId.trim();
+	return input.kind === "returns"
+		? {
+				kind: input.kind,
+				transferId,
+				from: input.from.trim(),
+				to: input.to.trim(),
+			}
+		: { kind: input.kind, transferId, eventId: input.eventId.trim() };
+}
+function readLookup(runId: string, advance: boolean) {
+	return request<Lookup>(
+		`/api/column/lookups/${encodeURIComponent(runId.trim())}${advance ? "/advance" : ""}`,
+		advance ? { method: "POST" } : {},
 	);
 }

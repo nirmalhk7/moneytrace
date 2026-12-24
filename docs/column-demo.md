@@ -138,7 +138,7 @@ older batch can be synced by its saved batch ID.
 | [Book transfers and holds](https://docs.column.com/guides/book-transfers-and-holds/) | Failure Lab writes separate available, holding and reserve journal lines in isolated replay schemas, demonstrating hold, cancellation and full clear. No Column request occurs. Incoming external ACH debits can draw held funds. Pricing and eligibility unknown. |
 | [Events, webhook signatures and delivery history](https://docs.column.com/working-with-the-api/events-and-webhooks/) | Sandbox-only raw-body intake and paginated event backfill persist evidence and apply matching payout changes transactionally. A read-only lookup saves one delivery-history response for a known event. Published delivery examples omit a usable delivery cursor and completeness flag, so absent evidence is explicitly uncertain. Authenticated behavior remains unverified. |
 | [ACH returns](https://docs.column.com/api/ach-transfer/list-all-ach-returns/) | Read-only lookup saves matching return observations for a known payout without changing the ledger. The published return object omits a return ID for the documented pagination cursor; more pages are marked uncertain. NOC and disputed-return evidence is quarantined for manual review; no provider dispute action or automatic beneficiary change is made. |
-| [Transaction reports](https://docs.column.com/guides/reporting/) and [activities](https://docs.column.com/api/bank-account/list-bank-account-activities/) | A local JSON report audit checks signed available, pending, locked and holding amounts against running balances and an explicit UTC-offset window. It cannot prove the file or its source is complete, resolve same-time ordering, or fetch paginated activities. Activity postings are distinct from report rows, may be rolled up, and are eventually consistent. |
+| [Transaction reports](https://docs.column.com/guides/reporting/) and [activities](https://docs.column.com/api/bank-account/list-bank-account-activities/) | A local JSON audit checks four signed buckets and optionally compares matched payout journal deltas. Locked remains unresolved: the operator ledger has no locked-balance account. A sandbox-key-guarded, local-only activity collector pages using documented activity IDs. Activity postings differ from report rows, may be rolled up, and are eventually consistent. The activity response wrapper is based on a secondary integration example; authenticated Column behavior remains unverified. |
 | [Simulation](https://docs.column.com/guides/sandbox-and-testing/) | Funding, settlement and selected return simulations are documented; none were executed against Column in this change. Access, pricing and quotas are unverified. |
 | [Wires](https://docs.column.com/domestic-wire/), [realtime payments](https://docs.column.com/realtime-payments/), [checks](https://docs.column.com/checks/), [cards](https://docs.column.com/card-issuing/), [loans](https://docs.column.com/loans/) and [local transfers](https://docs.column.com/local-transfers/) | Outside the contractor ACH workflow; availability, eligibility and pricing have not been verified. No provider behavior is claimed. |
 
@@ -179,11 +179,11 @@ read-only lookup for a known payout and fetches the first provider page. Return
 lookup uses a fixed UTC window and retains only the selected transfer. Delivery
 lookup requires an event already associated with that transfer. Backfill review
 shows return codes and the NOC change code without beneficiary account details.
-Both lookups
-and event backfill require the original sandbox credential fingerprint; legacy
-attempts without one cannot use these paths. Any matching return lookup is
-conservatively quarantined for manual review before a new payout or automatic
-ledger resolution. The local UI displays the evidence but does not provide an
+Both lookups and event backfill require the original sandbox credential
+fingerprint; legacy
+attempts without one cannot use these paths. A matching or incomplete return
+lookup is conservatively quarantined for manual review before a new payout or
+automatic ledger resolution. The local UI displays the evidence but lacks an
 authenticated review decision or a way to release this quarantine. The
 published return and delivery object examples omit the identifiers required by
 their documented cursor parameters, and the delivery example omits `has_more`;
@@ -197,4 +197,27 @@ Equal timestamps, duplicate rows and inconsistent arithmetic are flagged. The
 report timezone determines the intended boundaries; enter those boundaries
 with the correct UTC offsets. This local arithmetic check cannot establish
 provider authenticity, report completeness, or the exact order of equal-time
-rows, and it does not compare pending, locked or holding balances to the ledger.
+rows. **Compare payout journals locally** compares signed available, pending
+and holding deltas only where the transfer, account, currency, stage, original
+sandbox key and single journal match. Duplicate rows and disputed evidence
+remain unresolved. Locked remains unresolved: no account-scoped locked ledger
+mapping exists. Matching a journal delta does not reconcile account-wide
+balances or authorize a payout or repair.
+
+For local activity evidence, set `LOCAL_EVIDENCE_TOOLS=true` on the loopback
+server in Column sandbox mode. The serverless entry point never enables this
+option. **Inspect account activities** starts from a known payout, limits the
+window to 31 days, fetches at most 100 rows per page, and persists a cursor and
+up to 10,000 rows. A page and its cursor commit together; repeated or malformed
+pages do not advance. A capped run is partial. Export reads a consistent
+snapshot, including its status. Even a completed cursor is not proof that
+eventually consistent activities have arrived. The official docs define the
+cursor and row fields; the JSON response envelope is from a secondary source
+and has only been tested with mocks.
+
+Backfill and lookup panels export their visible review evidence without
+clearing any quarantine. The application has no authenticated operator
+identity or authorization, so it does not offer an approval or release action.
+Do not expose this local app publicly; provider sandbox keys do not authenticate
+operators. The exports do not establish provenance or imply disputed funds are
+safe. No authenticated Column activity, report or review was exercised.

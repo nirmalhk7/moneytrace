@@ -2,6 +2,11 @@ import type { Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import {
+	advanceActivityRun,
+	getActivityRun,
+	startActivityRun,
+} from "../src/column-events/activities";
+import {
 	advanceColumnBackfill,
 	getColumnBackfill,
 	startColumnBackfill,
@@ -16,6 +21,7 @@ import { migrate } from "../src/database/migrate";
 import { approveJob, createDraftJob } from "../src/jobs/store";
 import { createPayoutBatch, resolvePayoutAttempt } from "../src/payouts/store";
 import { submitPayoutBatch } from "../src/payouts/submissions";
+import { compareBucketEvidence } from "../src/reconciliation/bucket-match";
 import { createIsolatedTestPool } from "./test-pool";
 
 let pool: Pool;
@@ -80,6 +86,358 @@ describe("sandbox event backfill", () => {
 	});
 	afterEach(async () => {
 		await cleanup();
+	});
+
+	it("persists and resumes ordered activity pages using documented activity IDs", async () => {
+		const run = await startActivityRun(pool, range, "test_key");
+		const activity = (id: string, settlement_date: string) => ({
+			activity_line_item_id: id,
+			amount: -9000,
+			bank_account_id: "bacc_test",
+			running_balance: 991000,
+			settlement_date,
+			transaction_id: range.transferId,
+			type: "ACH",
+		});
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(
+				Response.json({
+					activity_line_items: [activity("lent_2", "2026-12-21T00:00:00Z")],
+					currency_code: "USD",
+					has_more: true,
+				}),
+			)
+			.mockResolvedValueOnce(
+				Response.json({
+					activity_line_items: [activity("lent_1", "2026-12-20T00:00:00Z")],
+					currency_code: "USD",
+					has_more: false,
+				}),
+			);
+		const first = await advanceActivityRun(pool, run.id, "test_key", fetcher);
+		expect(first).toMatchObject({
+			status: "ready",
+			pages: 1,
+			rowCount: 1,
+			cursor: "lent_2",
+		});
+		const second = await advanceActivityRun(pool, run.id, "test_key", fetcher);
+		expect(second).toMatchObject({ status: "complete", pages: 2, rowCount: 2 });
+		expect(
+			new URL(String(fetcher.mock.calls[1]?.[0])).searchParams.get(
+				"starting_after",
+			),
+		).toBe("lent_2");
+		expect((await getActivityRun(pool, run.id, "test_key")).rows).toHaveLength(
+			2,
+		);
+	});
+
+	it("compares matching payout journals and leaves unmapped balance buckets unresolved", async () => {
+		await resolvePayoutAttempt(
+			pool,
+			attemptId,
+			"settled",
+			undefined,
+			true,
+			"column",
+		);
+		const row = {
+			bank_account_id: "bacc_test",
+			transaction_id: range.transferId,
+			transaction_type: "ach.outgoing_transfer.settled",
+			currency: "USD",
+			effective_at_utc: "2026-12-20T12:00:00Z",
+			available_amount: "-9000",
+			pending_amount: "0",
+			locked_amount: "0",
+			holding_amount: "0",
+		};
+		const result = await compareBucketEvidence(
+			pool,
+			{ rows: [row] },
+			"test_key",
+		);
+		expect(result.rows[0]).toMatchObject({
+			available: { status: "matched", ledgerAmount: "-9000" },
+			pending: { status: "matched", ledgerAmount: "0" },
+			locked: { status: "unresolved" },
+			holding: { status: "matched", ledgerAmount: "0" },
+		});
+		const duplicate = await compareBucketEvidence(
+			pool,
+			{ rows: [row, row] },
+			"test_key",
+		);
+		expect(duplicate.rows[0]?.available.status).toBe("unresolved");
+		const mismatch = await compareBucketEvidence(
+			pool,
+			{ rows: [{ ...row, available_amount: "-8999" }] },
+			"test_key",
+		);
+		expect(mismatch.rows[0]?.available.status).toBe("mismatch");
+		const bucketMismatch = await compareBucketEvidence(
+			pool,
+			{ rows: [{ ...row, pending_amount: "1", holding_amount: "-1" }] },
+			"test_key",
+		);
+		expect(bucketMismatch.rows[0]?.pending.status).toBe("mismatch");
+		expect(bucketMismatch.rows[0]?.holding.status).toBe("mismatch");
+		const wrong = await compareBucketEvidence(
+			pool,
+			{ rows: [row] },
+			"test_other",
+		);
+		expect(wrong.rows[0]?.available.status).toBe("unresolved");
+	});
+
+	it("does not advance or fetch under invalid activity evidence or authorization", async () => {
+		await expect(startActivityRun(pool, range, "test_other")).rejects.toThrow(
+			"matching sandbox credential",
+		);
+		const run = await startActivityRun(pool, range, "test_key");
+		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+			Response.json({
+				activity_line_items: [],
+				currency_code: "USD",
+				has_more: true,
+			}),
+		);
+		await expect(
+			advanceActivityRun(pool, run.id, "test_key", fetcher),
+		).rejects.toThrow("no usable next cursor");
+		expect(await getActivityRun(pool, run.id, "test_key")).toMatchObject({
+			status: "ready",
+			pages: 0,
+			rowCount: 0,
+		});
+		const denied = buildApp(pool, {
+			bankMode: "column",
+			columnApiKey: "test_key",
+			columnFetcher: fetcher,
+		});
+		try {
+			expect(
+				(
+					await denied.inject({
+						method: "POST",
+						url: "/api/column/activity-runs",
+						payload: range,
+					})
+				).statusCode,
+			).toBe(400);
+		} finally {
+			await denied.close();
+		}
+		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
+	it("exports a durable activity snapshot only when local evidence tools are enabled", async () => {
+		const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
+			Response.json({
+				activity_line_items: [
+					{
+						activity_line_item_id: "lent_1",
+						amount: -9000,
+						bank_account_id: "bacc_test",
+						running_balance: 991000,
+						settlement_date: "2026-12-20T00:00:00Z",
+						transaction_id: range.transferId,
+						type: "ACH",
+					},
+				],
+				currency_code: "USD",
+				has_more: false,
+			}),
+		);
+		const app = buildApp(pool, {
+			bankMode: "column",
+			localEvidenceTools: true,
+			columnApiKey: "test_key",
+			columnFetcher: fetcher,
+		});
+		try {
+			const started = await app.inject({
+				method: "POST",
+				url: "/api/column/activity-runs",
+				payload: range,
+			});
+			expect(started.statusCode).toBe(201);
+			const id = started.json().id;
+			expect(
+				(
+					await app.inject({
+						method: "POST",
+						url: `/api/column/activity-runs/${id}/advance`,
+					})
+				).json(),
+			).toMatchObject({ status: "complete", rowCount: 1 });
+			const exported = await app.inject({
+				method: "GET",
+				url: `/api/column/activity-runs/${id}/export`,
+			});
+			expect(exported.json()).toMatchObject({
+				source: "sandbox-activity-api-unverified",
+				scope: { id, status: "complete", rowCount: 1 },
+				rows: [{ activity_line_item_id: "lent_1" }],
+			});
+		} finally {
+			await app.close();
+		}
+	});
+
+	it("labels unfinished exports partial and refuses inconsistent stored counts", async () => {
+		const run = await startActivityRun(pool, range, "test_key");
+		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+			Response.json({
+				activity_line_items: [
+					{
+						activity_line_item_id: "lent_1",
+						amount: -9000,
+						bank_account_id: "bacc_test",
+						running_balance: 991000,
+						settlement_date: "2026-12-20T00:00:00Z",
+						transaction_id: range.transferId,
+						type: "ACH",
+					},
+				],
+				currency_code: "USD",
+				has_more: true,
+			}),
+		);
+		await advanceActivityRun(pool, run.id, "test_key", fetcher);
+		const app = buildApp(pool, {
+			bankMode: "column",
+			localEvidenceTools: true,
+			columnApiKey: "test_key",
+		});
+		try {
+			const partial = await app.inject({
+				method: "GET",
+				url: `/api/column/activity-runs/${run.id}/export`,
+			});
+			expect(partial.json()).toMatchObject({
+				completeness: "partial",
+				scope: { status: "ready", rowCount: 1 },
+			});
+			await pool.query(
+				"UPDATE column_activity_runs SET row_count=2 WHERE id=$1",
+				[run.id],
+			);
+			const inconsistent = await app.inject({
+				method: "GET",
+				url: `/api/column/activity-runs/${run.id}/export`,
+			});
+			expect(inconsistent.statusCode).toBe(400);
+			expect(inconsistent.json().error).toContain("count is inconsistent");
+		} finally {
+			await app.close();
+		}
+	});
+
+	it("keeps its cursor and prior page if an activity page repeats", async () => {
+		const run = await startActivityRun(pool, range, "test_key");
+		const entry = {
+			activity_line_item_id: "lent_1",
+			amount: -9000,
+			bank_account_id: "bacc_test",
+			running_balance: 991000,
+			settlement_date: "2026-12-20T00:00:00Z",
+			transaction_id: range.transferId,
+			type: "ACH",
+		};
+		const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
+			Response.json({
+				activity_line_items: [entry],
+				currency_code: "USD",
+				has_more: true,
+			}),
+		);
+		await advanceActivityRun(pool, run.id, "test_key", fetcher);
+		await expect(
+			advanceActivityRun(pool, run.id, "test_key", fetcher),
+		).rejects.toThrow("repeated evidence");
+		expect(await getActivityRun(pool, run.id, "test_key")).toMatchObject({
+			status: "ready",
+			pages: 1,
+			rowCount: 1,
+			cursor: "lent_1",
+		});
+	});
+
+	it("retries the same activity page after a failed transactional insert", async () => {
+		const run = await startActivityRun(pool, range, "test_key");
+		await pool.query(
+			"CREATE FUNCTION fail_activity_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected crash'; END $$",
+		);
+		await pool.query(
+			"CREATE TRIGGER fail_activity BEFORE INSERT ON column_activity_rows FOR EACH ROW EXECUTE FUNCTION fail_activity_insert()",
+		);
+		const entry = {
+			activity_line_item_id: "lent_retry",
+			amount: -9000,
+			bank_account_id: "bacc_test",
+			running_balance: 991000,
+			settlement_date: "2026-12-20T00:00:00Z",
+			transaction_id: range.transferId,
+			type: "ACH",
+		};
+		const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
+			Response.json({
+				activity_line_items: [entry],
+				currency_code: "USD",
+				has_more: false,
+			}),
+		);
+		await expect(
+			advanceActivityRun(pool, run.id, "test_key", fetcher),
+		).rejects.toThrow("injected crash");
+		expect(await getActivityRun(pool, run.id, "test_key")).toMatchObject({
+			status: "ready",
+			rowCount: 0,
+			pages: 0,
+			cursor: null,
+		});
+		await pool.query("DROP TRIGGER fail_activity ON column_activity_rows");
+		expect(
+			await advanceActivityRun(pool, run.id, "test_key", fetcher),
+		).toMatchObject({ status: "complete", rowCount: 1, pages: 1 });
+		expect(fetcher).toHaveBeenCalledTimes(2);
+	});
+
+	it("leases an activity page to only one concurrent fetcher", async () => {
+		const run = await startActivityRun(pool, range, "test_key");
+		let started = () => {};
+		let release: (response: Response) => void = () => {};
+		const called = new Promise<void>((resolve) => {
+			started = resolve;
+		});
+		const response = new Promise<Response>((resolve) => {
+			release = resolve;
+		});
+		const fetcher = vi.fn<typeof fetch>(() => {
+			started();
+			return response;
+		});
+		const first = advanceActivityRun(pool, run.id, "test_key", fetcher);
+		await called;
+		await expect(
+			advanceActivityRun(pool, run.id, "test_key", fetcher),
+		).rejects.toThrow("busy");
+		release(
+			Response.json({
+				activity_line_items: [],
+				currency_code: "USD",
+				has_more: false,
+			}),
+		);
+		expect(await first).toMatchObject({
+			status: "complete",
+			pages: 1,
+			rowCount: 0,
+		});
+		expect(fetcher).toHaveBeenCalledOnce();
 	});
 
 	it("shows NOC codes and return codes for operator review without exposing account details", async () => {
@@ -259,6 +617,52 @@ describe("sandbox event backfill", () => {
 			advanceLookup(pool, run.id, "test_other", fetcher),
 		).rejects.toThrow();
 		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
+	it("treats an unrelated first return page without a cursor as inconclusive", async () => {
+		const run = await startLookup(
+			pool,
+			{ kind: "returns", ...range },
+			"test_key",
+		);
+		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+			Response.json({
+				ach_returns: [
+					{
+						ach_transfer_id: "acht_other",
+						created_at: "2026-12-20T12:00:00Z",
+						status: "COMPLETED",
+						details: [],
+					},
+				],
+				has_more: true,
+			}),
+		);
+		const result = await advanceLookup(pool, run.id, "test_key", fetcher);
+		expect(result.state).toBe("uncertain");
+		expect(result.reason).toContain("review manually");
+		expect(result.evidence[0]?.observed).toEqual([]);
+		expect(result.reviewReason).toContain("incomplete");
+		await expect(
+			resolvePayoutAttempt(
+				pool,
+				attemptId,
+				"settled",
+				undefined,
+				true,
+				"column",
+			),
+		).rejects.toThrow("manual review");
+		const state = await pool.query(
+			"SELECT status FROM payout_attempts WHERE id=$1",
+			[attemptId],
+		);
+		expect(state.rows[0]?.status).toBe("submitted");
+		const journals = await pool.query(
+			"SELECT count(*)::int AS count FROM ledger_journals WHERE source_id=$1 AND source_type IN ('payout_settled','payout_returned')",
+			[attemptId],
+		);
+		expect(journals.rows[0]?.count).toBe(0);
 	});
 
 	it("exposes a saved return lookup through the local API", async () => {

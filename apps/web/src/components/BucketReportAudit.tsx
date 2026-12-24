@@ -1,47 +1,27 @@
-import { useRef, useState } from "react";
-import { type BucketAudit, auditBucketReport } from "../lib/bucket-report";
-const bucketNames = ["available", "pending", "locked", "holding"] as const;
-type Bucket = (typeof bucketNames)[number];
+import {
+	type Comparison,
+	bucketNames,
+	useBucketReportAudit,
+} from "../hooks/useBucketReportAudit";
+import { downloadJson } from "../lib/download";
 export function BucketReportAudit() {
-	const [file, setFile] = useState<File | null>(null);
-	const [account, setAccount] = useState("");
-	const [from, setFrom] = useState("");
-	const [to, setTo] = useState("");
-	const [opening, setOpening] = useState<Record<Bucket, string>>({
-		available: "",
-		pending: "",
-		locked: "",
-		holding: "",
-	});
-	const [result, setResult] = useState<BucketAudit | null>(null);
-	const [error, setError] = useState("");
-	const revision = useRef(0);
-	function invalidate() {
-		revision.current += 1;
-		setResult(null);
-		setError("");
-	}
-	async function inspect() {
-		const current = ++revision.current;
-		setError("");
-		setResult(null);
-		try {
-			if (!file) throw new Error("Choose a JSON report first.");
-			const audited = auditBucketReport(
-				await file.text(),
-				account.trim(),
-				from.trim(),
-				to.trim(),
-				opening,
-			);
-			if (current === revision.current) setResult(audited);
-		} catch (cause) {
-			if (current === revision.current)
-				setError(
-					cause instanceof Error ? cause.message : "Unable to inspect report.",
-				);
-		}
-	}
+	const {
+		setFile,
+		account,
+		setAccount,
+		from,
+		setFrom,
+		to,
+		setTo,
+		opening,
+		setOpening,
+		result,
+		error,
+		comparison,
+		invalidate,
+		inspect,
+		compare,
+	} = useBucketReportAudit();
 	return (
 		<section className="panel" aria-labelledby="bucket-title">
 			<div className="section-kicker">LOCAL REPORT EVIDENCE</div>
@@ -153,8 +133,43 @@ export function BucketReportAudit() {
 							))}
 						</ul>
 					)}
+					<button
+						type="button"
+						className="button outline"
+						disabled={result.issues.length > 0}
+						onClick={() => void compare()}
+					>
+						Compare payout journals locally
+					</button>
+					{comparison && <BucketComparison comparison={comparison} />}
 				</div>
 			)}
 		</section>
+	);
+}
+
+function BucketComparison({ comparison }: { comparison: Comparison }) {
+	return (
+		<div>
+			<p>{comparison.disclaimer}</p>
+			<button
+				type="button"
+				className="button outline"
+				onClick={() => downloadJson("bucket-ledger-review.json", comparison)}
+			>
+				Export comparison
+			</button>
+			<ul>
+				{comparison.rows.map((row, index) => (
+					<li key={`${row.transactionId}:${row.transactionType}:${index}`}>
+						{row.transactionId} · {row.transactionType} · available{" "}
+						{row.available.status} (report {row.available.reportAmount}, ledger{" "}
+						{row.available.ledgerAmount ?? "unknown"}) {row.available.reason} ·
+						pending {row.pending.status} · locked {row.locked.status} · holding{" "}
+						{row.holding.status}
+					</li>
+				))}
+			</ul>
+		</div>
 	);
 }
