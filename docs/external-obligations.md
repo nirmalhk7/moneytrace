@@ -13,8 +13,8 @@ continues to return 404.
 
 This slice does not create a payable, allocate funds, authorize a payout, or
 establish that money has arrived. Funding and payout evidence, source corrections,
-case resolution, and export need a separate implementation. An imported row
-remains unresolved.
+and case resolution need a separate implementation. The exception desk
+provides a read-only case export. An imported row remains unresolved.
 
 ## Exception desk
 
@@ -22,7 +22,8 @@ Open a case to link an imported settlement report by report ID and row number.
 The link preserves a snapshot of that row, including its account, transfer ID,
 type and signed amount. The case displays an account conflict when the report
 row names a different account. Download the JSON case file to inspect its source
-row and recorded dispositions. A disposition is either wait or escalate and
+row and recorded dispositions. Reopen the case to review its disposition
+history. A disposition is either wait or escalate and
 does not clear the case or change an obligation, attempt or journal.
 
 Links are operator-supplied associations, not proof of a funding allocation.

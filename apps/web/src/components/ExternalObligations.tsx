@@ -135,15 +135,20 @@ function useCaseActions(item: ExternalObligation) {
 			accountMatches: boolean;
 		}>
 	>([]);
+	const [dispositions, setDispositions] = useState<
+		Array<{ decision: "wait" | "escalate"; note: string; createdAt: string }>
+	>([]);
 	async function loadCase() {
 		const query = new URLSearchParams({
 			source: item.source,
 			externalId: item.externalId,
 		});
-		const result = await request<{ evidence: typeof evidence }>(
-			`/api/exception-cases/export?${query}`,
-		);
+		const result = await request<{
+			evidence: typeof evidence;
+			dispositions: typeof dispositions;
+		}>(`/api/exception-cases/export?${query}`);
 		setEvidence(result.evidence);
+		setDispositions(result.dispositions);
 	}
 	async function submit(
 		event: FormEvent<HTMLFormElement>,
@@ -208,12 +213,29 @@ function useCaseActions(item: ExternalObligation) {
 			);
 		}
 	}
-	return { error, setError, message, evidence, loadCase, submit, exportCase };
+	return {
+		error,
+		setError,
+		message,
+		evidence,
+		dispositions,
+		loadCase,
+		submit,
+		exportCase,
+	};
 }
 
 function CaseActions({ item }: { item: ExternalObligation }) {
-	const { error, setError, message, evidence, loadCase, submit, exportCase } =
-		useCaseActions(item);
+	const {
+		error,
+		setError,
+		message,
+		evidence,
+		dispositions,
+		loadCase,
+		submit,
+		exportCase,
+	} = useCaseActions(item);
 	return (
 		<details
 			onToggle={(event) => {
@@ -234,6 +256,29 @@ function CaseActions({ item }: { item: ExternalObligation }) {
 					{row.accountMatches ? "Account matches" : "Account conflict"}
 				</p>
 			))}
+			<h4>Disposition history</h4>
+			{dispositions.length === 0 ? (
+				<p>No dispositions recorded.</p>
+			) : (
+				<ol aria-label="Disposition history">
+					{dispositions.map((entry, index) => (
+						<li
+							key={JSON.stringify([
+								entry.createdAt,
+								entry.decision,
+								entry.note,
+								index,
+							])}
+						>
+							<strong>
+								{entry.decision === "wait" ? "Wait for evidence" : "Escalate"}
+							</strong>
+							{" · "}
+							{entry.createdAt} · {entry.note}
+						</li>
+					))}
+				</ol>
+			)}
 			<CaseForms onSubmit={(event, kind) => void submit(event, kind)} />
 			<button
 				type="button"
