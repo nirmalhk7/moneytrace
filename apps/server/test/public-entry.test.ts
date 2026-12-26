@@ -21,6 +21,9 @@ describe("public serverless entry", () => {
 	});
 	it.each([
 		["GET", "/api/overview"],
+		["GET", "/api/exception-cases/export?source=synthetic&externalId=case"],
+		["POST", "/api/exception-cases/dispositions"],
+		["POST", "/api/exception-cases/evidence"],
 		["POST", "/api/payout-batches"],
 		["POST", "/api/obligations/anything/retry"],
 		["POST", "/api/column/webhook"],

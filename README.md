@@ -60,14 +60,10 @@ Payout case file. It runs entirely in the browser with synthetic
 fixtures. For the 90-second narration, local journal check, and provider
 capability coverage, see [the Column demo guide](docs/column-demo.md).
 
-Recorded walkthroughs: [payout operations](output/playwright/demo/money-trace-demo.webm)
-and [report reconciliation](output/playwright/demo/money-trace-reconciliation.webm).
-The [Column JSON report](output/playwright/demo/column-report.json) contains
-the generated replay IDs shown in the reconciliation clip. Replay IDs are
-created per run; for a fresh workspace, build a report from the transfer IDs
-shown in its payout activity. The [ledger repair report](output/playwright/demo/column-repair-report.json)
-contains the single settled transfer used to demonstrate local repair in this
-workspace; its replay ID is also run-specific.
+Open the [public synthetic demo](https://moneytrace.nirmalhk7.com/) to try
+the payout and reconciliation workflows without setting up a database.
+For a local replay workspace, build a report from the transfer IDs shown in
+its payout activity, since those IDs are created per run.
 
 1. Create a job, review the fee and contractor allocation, save it, then approve
    it.
@@ -90,8 +86,7 @@ workspace; its replay ID is also run-specific.
    report with exactly one `ach.outgoing_transfer.settled` row, the expected
    bank account, and the exact negative payout amount, then choose “Repair
    ledger (no payout).” The finding becomes matched without another provider
-   request. See [the repair report](output/playwright/demo/column-repair-report.json)
-   for the current replay row format.
+   request. See [the report format](#reconcile-a-report) for the matching rules.
 
 For a reproducible reviewer setup, use replay mode and no Column credentials:
 follow “Run locally,” then run `CI=true pnpm verify`. The automated suite uses

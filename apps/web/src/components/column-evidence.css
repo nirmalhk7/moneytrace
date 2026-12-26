@@ -62,6 +62,12 @@
 	padding: 1.5rem;
 }
 
+.demo-guide-link {
+	color: var(--green-dark);
+	text-decoration: underline;
+	text-underline-offset: 0.15em;
+}
+
 .column-evidence-demo .column-evidence {
 	margin-top: 1rem;
 }
