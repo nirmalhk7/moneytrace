@@ -17,6 +17,18 @@ export function PublicDemo() {
 		<main className="main-content column-evidence-demo">
 			<h1>Money Trace</h1>
 			<p>Public demo · synthetic data · no provider connection</p>
+			<p>
+				Follow a contractor payout from approval to ACH return. Inspect the
+				ledger entries and reconcile the payout against a sample bank report.
+			</p>
+			<p>
+				<a
+					className="demo-guide-link"
+					href="https://github.com/nirmalhk7/moneytrace/blob/main/docs/column-demo.md"
+				>
+					Read the payout walkthrough
+				</a>
+			</p>
 			<SyntheticPayoutJourney />
 			<FixtureJobConsole />
 			<SyntheticBatchDemo />
