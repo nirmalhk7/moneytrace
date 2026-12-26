@@ -16,9 +16,10 @@ import { FailureLabPanel } from "./components/FailureLabPanel";
 import { JobCreateForm } from "./components/JobCreateForm";
 import { JobsPanel } from "./components/JobsPanel";
 import { PayoutQueue } from "./components/PayoutQueue";
+import { PublicDemo } from "./components/PublicDemo";
 import { ReconciliationPanel } from "./components/ReconciliationPanel";
 import { useOperations } from "./hooks/useOperations";
-import { request } from "./lib/api";
+import { request, setOperatorToken } from "./lib/api";
 import { formatUsd } from "./lib/money";
 import type { Overview } from "./types";
 
@@ -26,6 +27,7 @@ function App() {
 	const [overview, setOverview] = useState<Overview | null>(null);
 	const [loadError, setLoadError] = useState("");
 	const [notice, setNotice] = useState("");
+	const [tokenInput, setTokenInput] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [selected, setSelected] = useState<string[]>([]);
 	const [replayOutcome, setReplayOutcome] = useState<"settled" | "returned">(
@@ -98,6 +100,29 @@ function App() {
 					<span>Money Trace</span>
 				</div>
 				<p>{loadError || "Connecting to the local ledger…"}</p>
+				{loadError === "Operator authorization required." && (
+					<form
+						onSubmit={(event) => {
+							event.preventDefault();
+							setOperatorToken(tokenInput);
+							setTokenInput("");
+							void refresh();
+						}}
+					>
+						<label>
+							Local operator token{" "}
+							<input
+								type="password"
+								autoComplete="off"
+								value={tokenInput}
+								onChange={(event) => setTokenInput(event.currentTarget.value)}
+							/>
+						</label>
+						<button type="submit" className="button primary">
+							Unlock local replay
+						</button>
+					</form>
+				)}
 				{loadError && (
 					<button
 						type="button"
@@ -359,7 +384,9 @@ if (!root) throw new Error("Missing app root.");
 
 createRoot(root).render(
 	<Theme accentColor="blue" grayColor="slate" radius="small" scaling="100%">
-		{import.meta.env.PROD || new URLSearchParams(window.location.search).get("demo") === "column" ? (
+		{import.meta.env.PROD ? (
+			<PublicDemo />
+		) : new URLSearchParams(window.location.search).get("demo") === "column" ? (
 			<main className="main-content column-evidence-demo">
 				<h1>Money Trace</h1>
 				<p>Public demo · synthetic data · no provider connection</p>

@@ -9,6 +9,7 @@ import { migrate } from "./database/migrate";
 import { createFundingReserveLab } from "./incidents/funding-reserve";
 import { createIncidentRun, getIncidentRun } from "./incidents/runs";
 import { approveJob, createDraftJob } from "./jobs/store";
+import { requireOperatorToken } from "./operator-auth";
 import { createPayoutBatch, resolvePayoutAttempt } from "./payouts/store";
 import {
 	retryUnknownPayoutAttempt,
@@ -25,6 +26,7 @@ import {
 } from "./reconciliation/store";
 
 export interface AppConfig {
+	operatorToken?: string | undefined;
 	localEvidenceTools?: boolean | undefined;
 	bankMode: "replay" | "column";
 	columnApiKey?: string | undefined;
@@ -94,6 +96,8 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
 
 export function buildApp(pool: Pool, config: AppConfig): FastifyInstance {
 	const app = Fastify({ logger: process.env.NODE_ENV !== "test" });
+	if (config.operatorToken !== undefined)
+		requireOperatorToken(app, config.operatorToken);
 
 	app.setErrorHandler((error, _request, reply) => {
 		const message =
@@ -561,8 +565,24 @@ function registerReconciliationRoutes(
 }
 
 export async function startServer(): Promise<FastifyInstance> {
+	if (
+		process.env.BANK_MODE &&
+		!["replay", "operator-replay", "column"].includes(process.env.BANK_MODE)
+	) {
+		throw new Error("Unknown BANK_MODE; server startup refused.");
+	}
 	if (process.env.BANK_MODE === "column") {
-		throw new Error("Column mode is disabled until authenticated operator controls and isolated sandbox entities are configured.");
+		throw new Error(
+			"Column mode is disabled until authenticated operator controls and isolated sandbox entities are configured.",
+		);
+	}
+	if (
+		process.env.BANK_MODE === "operator-replay" &&
+		!/^[0-9a-f]{64}$/.test(process.env.OPERATOR_TOKEN ?? "")
+	) {
+		throw new Error(
+			"Operator replay requires a 64-character lowercase hexadecimal OPERATOR_TOKEN.",
+		);
 	}
 	const { Pool } = await import("pg");
 	const databaseUrl =
@@ -575,6 +595,10 @@ export async function startServer(): Promise<FastifyInstance> {
 			? pool
 			: new Pool({ connectionString: directDatabaseUrl });
 	const app = buildApp(pool, {
+		operatorToken:
+			process.env.BANK_MODE === "operator-replay"
+				? process.env.OPERATOR_TOKEN
+				: undefined,
 		bankMode: process.env.BANK_MODE === "column" ? "column" : "replay",
 		localEvidenceTools: process.env.LOCAL_EVIDENCE_TOOLS === "true",
 		columnApiKey: process.env.COLUMN_API_KEY,

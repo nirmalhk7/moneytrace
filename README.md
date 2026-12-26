@@ -32,9 +32,18 @@ port `3001`; it applies database migrations on startup. The included database
 starts with three sample contractors and $10,000 of prefunded cash and
 unallocated customer funds.
 
-The local replay API has no operator authentication and its data is shared by
+The default local replay API has no operator authentication and its data is shared by
 all local clients. Keep it on loopback, use synthetic data only, and do not
 expose it or its database to untrusted users.
+
+For a local, token-gated replay, set `BANK_MODE=operator-replay` and set
+`OPERATOR_TOKEN` to a freshly generated 64-character lowercase hexadecimal
+value (for example, generate one with `openssl rand -hex 32`). Restart the
+server and enter the token in the local UI. It stays in browser memory for
+the current page; it is not a provider key. All local API routes require this
+bearer token in operator replay mode. Keep both the API and database on
+loopback; the token does not provide tenant isolation or make a shared
+database suitable for sensitive data. This mode makes no Column requests.
 
 The default `BANK_MODE=replay` uses no provider credentials. Create a draft job,
 review the contractor split and platform fee, approve it, select the resulting

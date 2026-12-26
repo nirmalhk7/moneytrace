@@ -1,7 +1,17 @@
+let operatorToken = "";
+
+// Kept only in memory; never stored in a URL, cookie, or browser storage.
+export function setOperatorToken(value: string): void {
+	operatorToken = value;
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	const response = await fetch(path, {
 		...init,
 		headers: {
+			...(operatorToken && /^\/api\/[^\\]*$/.test(path)
+				? { Authorization: `Bearer ${operatorToken}` }
+				: {}),
 			...(init?.body === undefined
 				? {}
 				: { "Content-Type": "application/json" }),
