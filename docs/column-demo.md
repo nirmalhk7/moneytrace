@@ -2,6 +2,19 @@
 
 **Current boundary:** the public deployment serves synthetic browser-only fixtures and rejects all API requests. Column-backed startup and the smoke CLI are disabled pending authenticated operator controls and verified isolated sandbox entities. Descriptions of Column-mode routes below document implementation and mocked tests, not currently enabled operation.
 
+The public held ACH walkthrough is a browser-only model. It does not verify
+Column settlement or send requests. A held credit is reserved, while clearing
+begins initiation and cancellation releases the hold; consult the [Column
+held ACH reference](https://docs.column.com/api/ach-transfer/clear-a-held-ach-transfer/)
+for provider behavior.
+
+The local integration treats rate-limited write outcomes as unknown and requires
+an explicit same-attempt recovery after checking current obligation and review
+state. Sync and event application require the original sandbox credential and
+account evidence. Events saved before credential scoping have unknown provenance
+and are not automatically reapplied. Lookup and activity exports expose only
+selected review fields; a complete page is not proof of provider completeness.
+
 A contractor payout appears settled. The next day a return arrives. The event
 feed also delivers an older submission and retries the settlement and return.
 Money Trace keeps the provider timeline separate from delivery order, reconciles

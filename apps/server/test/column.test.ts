@@ -49,37 +49,31 @@ describe("Column ACH adapter", () => {
 		}
 	});
 
-	it("backs off on rate limiting and retains the idempotency key", async () => {
-		vi.useFakeTimers();
-		try {
-			const fetcher = vi
-				.fn<typeof fetch>()
-				.mockResolvedValueOnce(new Response("{}", { status: 429 }))
-				.mockResolvedValueOnce(
-					new Response(JSON.stringify({ id: "acht_1", status: "initiated" })),
-				);
-			const request = createAchTransfer(
-				{
-					apiKey: "test_key",
-					bankAccountId: "bacc_1",
-					counterpartyId: "cpty_1",
-					amount: 1n,
-					description: "payout",
-					idempotencyKey: "same-key",
-				},
-				fetcher,
+	it("does not retry a rate-limited write outside the payout review boundary", async () => {
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(new Response("{}", { status: 429 }))
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ id: "acht_1", status: "initiated" })),
 			);
-			await vi.runAllTimersAsync();
-			await request;
-			expect(fetcher).toHaveBeenCalledTimes(2);
-			expect(
-				fetcher.mock.calls.map(([, init]) =>
-					new Headers(init?.headers).get("Idempotency-Key"),
-				),
-			).toEqual(["same-key", "same-key"]);
-		} finally {
-			vi.useRealTimers();
-		}
+		const request = createAchTransfer(
+			{
+				apiKey: "test_key",
+				bankAccountId: "bacc_1",
+				counterpartyId: "cpty_1",
+				amount: 1n,
+				description: "payout",
+				idempotencyKey: "same-key",
+			},
+			fetcher,
+		);
+		await expect(request).rejects.toMatchObject({ status: 429 });
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		expect(
+			fetcher.mock.calls.map(([, init]) =>
+				new Headers(init?.headers).get("Idempotency-Key"),
+			),
+		).toEqual(["same-key"]);
 	});
 
 	it("stops after five rate-limit retries", async () => {

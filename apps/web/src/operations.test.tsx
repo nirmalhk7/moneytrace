@@ -56,7 +56,9 @@ const overview: Overview = {
 };
 
 function input(id: string): HTMLInputElement {
-	return document.querySelector<HTMLInputElement>(`#${id}`)!;
+	const element = document.querySelector<HTMLInputElement>(`#${id}`);
+	if (!element) throw new Error(`Missing input ${id}`);
+	return element;
 }
 
 function button(label: string): HTMLButtonElement {
@@ -218,5 +220,55 @@ describe("operations console", () => {
 		expect(oldDraft).toBeDefined();
 		await act(async () => oldDraft?.querySelector("button")?.click());
 		expect(oldDraft?.textContent).toContain("approved");
+	});
+
+	it("keeps the newest overview when an earlier poll finishes late", async () => {
+		let finishOld: (value: Response) => void = () => {};
+		const oldResponse = new Promise<Response>((resolve) => {
+			finishOld = resolve;
+		});
+		const fetchMock = vi.mocked(fetch);
+		fetchMock
+			.mockImplementationOnce(() => oldResponse)
+			.mockImplementationOnce(async () =>
+				Response.json({
+					...overview,
+					balances: { ...overview.balances, availableCash: "22200" },
+				}),
+			);
+		const refresh = document.querySelector<HTMLButtonElement>(
+			'[aria-label="Refresh data"]',
+		);
+		await act(async () => refresh?.click());
+		await act(async () => refresh?.click());
+		expect(document.querySelector(".primary-summary output")?.textContent).toBe(
+			"$222.00",
+		);
+		await act(async () =>
+			finishOld(
+				Response.json({
+					...overview,
+					balances: { ...overview.balances, availableCash: "11100" },
+				}),
+			),
+		);
+		expect(document.querySelector(".primary-summary output")?.textContent).toBe(
+			"$222.00",
+		);
+	});
+
+	it("retains the dashboard when an overview response is empty", async () => {
+		vi.mocked(fetch).mockImplementationOnce(async () => Response.json({}));
+		await act(async () =>
+			document
+				.querySelector<HTMLButtonElement>('[aria-label="Refresh data"]')
+				?.click(),
+		);
+		expect(document.body.textContent).toContain(
+			"Overview response is incomplete",
+		);
+		expect(document.querySelector(".primary-summary output")?.textContent).toBe(
+			"$222.00",
+		);
 	});
 });

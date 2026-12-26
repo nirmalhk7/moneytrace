@@ -1,10 +1,11 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import {
 	refreshBatchStatusInTransaction,
 	resolvePayoutAttemptInTransaction,
 } from "../payouts/store";
+import { assertSandboxKey } from "../providers/column";
 
 export const eventSchema = z
 	.object({
@@ -42,7 +43,10 @@ export async function ingestColumnEvent(
 	pool: Pool,
 	raw: Buffer,
 	source: "webhook" | "backfill",
+	apiKey: string,
 ) {
+	assertSandboxKey(apiKey);
+	const fingerprint = createHash("sha256").update(apiKey).digest("hex");
 	let value: unknown;
 	try {
 		value = JSON.parse(raw.toString("utf8"));
@@ -62,10 +66,25 @@ export async function ingestColumnEvent(
 			"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
 			[`column-event:${transferId ?? event.id}`],
 		);
+		if (transferId) {
+			const scope = await client.query<{
+				provider_key_fingerprint: string | null;
+			}>(
+				"SELECT provider_key_fingerprint FROM payout_attempts WHERE provider_transfer_id=$1",
+				[transferId],
+			);
+			if (
+				scope.rowCount &&
+				scope.rows[0]?.provider_key_fingerprint !== fingerprint
+			) {
+				await client.query("COMMIT");
+				return { duplicate: false, conflict: false, disposition: "review" };
+			}
+		}
 		const inserted = await client.query(
 			`INSERT INTO column_event_inbox
-		 (event_id, event_type, transfer_id, created_at, payload, raw_payload, source, disposition)
-		 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, 'received') ON CONFLICT (event_id) DO NOTHING`,
+		 (event_id, event_type, transfer_id, created_at, payload, raw_payload, source, disposition, key_fingerprint)
+		 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, 'received', $8) ON CONFLICT (event_id) DO NOTHING`,
 			[
 				event.id,
 				event.type,
@@ -74,79 +93,13 @@ export async function ingestColumnEvent(
 				JSON.stringify(event),
 				raw,
 				source,
+				fingerprint,
 			],
 		);
 		if (!inserted.rowCount) {
-			const existing = await client.query<{
-				same: boolean;
-				disputed: boolean;
-				disposition: string;
-				transfer_id: string | null;
-			}>(
-				"SELECT payload = $2::jsonb AS same, disputed, disposition, transfer_id FROM column_event_inbox WHERE event_id = $1 FOR UPDATE",
-				[event.id, JSON.stringify(event)],
-			);
-			const row = existing.rows[0];
-			if (!row?.same) {
-				await client.query(
-					`SELECT o.id FROM payout_attempts pa JOIN obligations o ON o.id=pa.obligation_id
-				 WHERE pa.provider_transfer_id = ANY($1::text[]) ORDER BY o.id FOR UPDATE OF o`,
-					[
-						[row?.transfer_id, transferId].filter(
-							(id): id is string => typeof id === "string",
-						),
-					],
-				);
-				await client.query(
-					"INSERT INTO column_event_conflicts (event_id, transfer_id, payload, raw_payload) VALUES ($1, $2, $3::jsonb, $4)",
-					[event.id, transferId, JSON.stringify(event), raw],
-				);
-				await client.query(
-					"UPDATE column_event_inbox SET disputed = true, reason = 'Conflicting copies of event ID require review.' WHERE event_id = $1",
-					[event.id],
-				);
-				await client.query("COMMIT");
-				return { duplicate: false, conflict: true, disposition: "review" };
-			}
-			if (!row.disputed && row.disposition === "review") {
-				const retried = await applyEvent(client, event, transferId);
-				await recordOutcome(client, event.id, retried);
-				if (
-					retried.disposition === "applied" &&
-					[
-						"ach.outgoing_transfer.settled",
-						"ach.outgoing_transfer.completed",
-					].includes(event.type) &&
-					transferId
-				) {
-					await applyWaitingReturns(client, transferId, event.created_at);
-				}
-				await client.query("COMMIT");
-				return {
-					duplicate: true,
-					conflict: false,
-					disposition: retried.disposition,
-				};
-			}
-			await client.query("COMMIT");
-			return {
-				duplicate: true,
-				conflict: row.disputed,
-				disposition: row.disposition,
-			};
+			return await handleDuplicate(client, event, transferId, fingerprint, raw);
 		}
-		const outcome = await applyEvent(client, event, transferId);
-		await recordOutcome(client, event.id, outcome);
-		if (
-			outcome.disposition === "applied" &&
-			[
-				"ach.outgoing_transfer.settled",
-				"ach.outgoing_transfer.completed",
-			].includes(event.type) &&
-			transferId
-		) {
-			await applyWaitingReturns(client, transferId, event.created_at);
-		}
+		const outcome = await processEvent(client, event, transferId, fingerprint);
 		await client.query("COMMIT");
 		return {
 			duplicate: false,
@@ -161,6 +114,92 @@ export async function ingestColumnEvent(
 	}
 }
 
+async function handleDuplicate(
+	client: PoolClient,
+	event: Event,
+	transferId: string | null,
+	fingerprint: string,
+	raw: Buffer,
+) {
+	const existing = await client.query<{
+		same: boolean;
+		disputed: boolean;
+		disposition: string;
+		transfer_id: string | null;
+		key_fingerprint: string | null;
+	}>(
+		"SELECT payload = $2::jsonb AS same, disputed, disposition, transfer_id, key_fingerprint FROM column_event_inbox WHERE event_id = $1 FOR UPDATE",
+		[event.id, JSON.stringify(event)],
+	);
+	const row = existing.rows[0];
+	if (row?.key_fingerprint !== fingerprint) {
+		await client.query("COMMIT");
+		return { duplicate: false, conflict: false, disposition: "review" };
+	}
+	if (!row?.same) {
+		await client.query(
+			`SELECT o.id FROM payout_attempts pa JOIN obligations o ON o.id=pa.obligation_id
+				 WHERE pa.provider_transfer_id = ANY($1::text[]) ORDER BY o.id FOR UPDATE OF o`,
+			[
+				[row?.transfer_id, transferId].filter(
+					(id): id is string => typeof id === "string",
+				),
+			],
+		);
+		await client.query(
+			"INSERT INTO column_event_conflicts (event_id, transfer_id, payload, raw_payload) VALUES ($1, $2, $3::jsonb, $4)",
+			[event.id, transferId, JSON.stringify(event), raw],
+		);
+		await client.query(
+			"UPDATE column_event_inbox SET disputed = true, reason = 'Conflicting copies of event ID require review.' WHERE event_id = $1",
+			[event.id],
+		);
+		await client.query("COMMIT");
+		return { duplicate: false, conflict: true, disposition: "review" };
+	}
+	if (!row.disputed && row.disposition === "review") {
+		const retried = await processEvent(client, event, transferId, fingerprint);
+		await client.query("COMMIT");
+		return {
+			duplicate: true,
+			conflict: false,
+			disposition: retried.disposition,
+		};
+	}
+	await client.query("COMMIT");
+	return {
+		duplicate: true,
+		conflict: row.disputed,
+		disposition: row.disposition,
+	};
+}
+
+async function processEvent(
+	client: PoolClient,
+	event: Event,
+	transferId: string | null,
+	fingerprint: string,
+): Promise<Outcome> {
+	const outcome = await applyEvent(client, event, transferId, fingerprint);
+	await recordOutcome(client, event.id, outcome);
+	if (
+		outcome.disposition === "applied" &&
+		transferId &&
+		[
+			"ach.outgoing_transfer.settled",
+			"ach.outgoing_transfer.completed",
+		].includes(event.type)
+	) {
+		await applyWaitingReturns(
+			client,
+			transferId,
+			event.created_at,
+			fingerprint,
+		);
+	}
+	return outcome;
+}
+
 async function recordOutcome(client: PoolClient, id: string, outcome: Outcome) {
 	await client.query(
 		"UPDATE column_event_inbox SET disposition = $2, reason = $3, processed_at = now() WHERE event_id = $1",
@@ -172,20 +211,21 @@ async function applyWaitingReturns(
 	client: PoolClient,
 	transferId: string,
 	settledAt: string,
+	fingerprint: string,
 ) {
 	const waiting = await client.query<{ payload: unknown }>(
 		`SELECT payload FROM column_event_inbox
 	 WHERE transfer_id = $1 AND event_type = 'ach.outgoing_transfer.returned'
 	 AND disposition = 'review' AND reason = 'Awaiting earlier settlement evidence.'
-	 AND disputed = false AND created_at > $2 ORDER BY created_at, event_id FOR UPDATE`,
-		[transferId, settledAt],
+	 AND disputed = false AND created_at > $2 AND key_fingerprint=$3 ORDER BY created_at, event_id FOR UPDATE`,
+		[transferId, settledAt, fingerprint],
 	);
 	for (const row of waiting.rows) {
 		const event = eventSchema.parse(row.payload);
 		await recordOutcome(
 			client,
 			event.id,
-			await applyEvent(client, event, transferId),
+			await applyEvent(client, event, transferId, fingerprint),
 		);
 	}
 }
@@ -194,6 +234,7 @@ async function applyEvent(
 	client: PoolClient,
 	event: Event,
 	transferId: string | null,
+	fingerprint: string,
 ): Promise<Outcome> {
 	const prefix = "ach.outgoing_transfer.";
 	if (!event.type.startsWith(prefix))
@@ -218,14 +259,16 @@ async function applyEvent(
 		return_code: string | null;
 		obligation_id: string;
 		provider_request: { bankAccountId: string; amount: string } | null;
+		provider_key_fingerprint: string | null;
 	}>(
-		"SELECT id, status, provider_mode, provider_request, return_code, obligation_id FROM payout_attempts WHERE provider_transfer_id = $1 FOR UPDATE",
+		"SELECT id, status, provider_mode, provider_request, provider_key_fingerprint, return_code, obligation_id FROM payout_attempts WHERE provider_transfer_id = $1 FOR UPDATE",
 		[transferId],
 	);
 	const attempt = found.rows[0];
 	if (
 		!attempt ||
 		attempt.provider_mode !== "column" ||
+		attempt.provider_key_fingerprint !== fingerprint ||
 		!attempt.provider_request
 	)
 		return {

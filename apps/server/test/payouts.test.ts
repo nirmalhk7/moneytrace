@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { buildApp } from "../src/app";
+import { ingestColumnEvent } from "../src/column-events/inbox";
 import { migrate } from "../src/database/migrate";
 import { approveJob, createDraftJob } from "../src/jobs/store";
 import { createPayoutBatch, resolvePayoutAttempt } from "../src/payouts/store";
@@ -276,8 +277,25 @@ describe("payout batch creation", () => {
 			columnBankAccountId: "bacc_demo",
 			fetcher,
 		});
+		const wrongScopeFetcher = vi.fn<typeof fetch>();
+		await expect(
+			syncPayoutBatch(pool, batch.id, {
+				apiKey: "test_other",
+				bankAccountId: "bacc_demo",
+				fetcher: wrongScopeFetcher,
+			}),
+		).rejects.toThrow("does not match");
+		await expect(
+			syncPayoutBatch(pool, batch.id, {
+				apiKey: "test_column_key",
+				bankAccountId: "bacc_other",
+				fetcher: wrongScopeFetcher,
+			}),
+		).rejects.toThrow("does not match");
+		expect(wrongScopeFetcher).not.toHaveBeenCalled();
 		const synced = await syncPayoutBatch(pool, batch.id, {
 			apiKey: "test_column_key",
+			bankAccountId: "bacc_demo",
 			fetcher,
 		});
 
@@ -297,6 +315,102 @@ describe("payout batch creation", () => {
 			attempt_status: "returned",
 			return_code: "R02",
 		});
+	});
+
+	it("preserves the original request after a 429 and rechecks eligibility before recovery", async () => {
+		await pool.query(
+			"UPDATE contractors SET column_counterparty_id='cpty_demo' WHERE id='contractor_mara'",
+		);
+		const obligationId = await createDueObligation();
+		const batch = await createPayoutBatch(pool, [obligationId]);
+		const attemptId = batch.attempts[0]?.id ?? "";
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(Response.json({}, { status: 429 }))
+			.mockResolvedValueOnce(
+				Response.json({ id: "acht_rate_recovered", status: "initiated" }),
+			);
+		const options = {
+			mode: "column" as const,
+			columnApiKey: "test_key",
+			columnBankAccountId: "bacc_demo",
+			fetcher,
+		};
+		await submitPayoutBatch(pool, batch.id, options);
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		const original = await pool.query(
+			"SELECT status, provider_request, idempotency_key FROM payout_attempts WHERE id=$1",
+			[attemptId],
+		);
+		expect(original.rows[0]?.status).toBe("unknown");
+		await pool.query("UPDATE obligations SET status='due' WHERE id=$1", [
+			obligationId,
+		]);
+		expect(await retryUnknownPayoutAttempt(pool, attemptId, options)).toBe(
+			"unknown",
+		);
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		await pool.query(
+			"UPDATE obligations SET status='in_progress' WHERE id=$1",
+			[obligationId],
+		);
+		await retryUnknownPayoutAttempt(pool, attemptId, options);
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		const headers = fetcher.mock.calls.map(([, init]) =>
+			new Headers(init?.headers).get("Idempotency-Key"),
+		);
+		expect(headers).toEqual([
+			original.rows[0]?.idempotency_key,
+			original.rows[0]?.idempotency_key,
+		]);
+		expect(fetcher.mock.calls[0]?.[1]?.body?.toString()).toBe(
+			fetcher.mock.calls[1]?.[1]?.body?.toString(),
+		);
+	});
+
+	it("does not recover a rate-limited attempt after review evidence arrives", async () => {
+		await pool.query(
+			"UPDATE contractors SET column_counterparty_id='cpty_demo' WHERE id='contractor_mara'",
+		);
+		const obligationId = await createDueObligation();
+		const batch = await createPayoutBatch(pool, [obligationId]);
+		const attemptId = batch.attempts[0]?.id ?? "";
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValue(Response.json({}, { status: 429 }));
+		const options = {
+			mode: "column" as const,
+			columnApiKey: "test_key",
+			columnBankAccountId: "bacc_demo",
+			fetcher,
+		};
+		await submitPayoutBatch(pool, batch.id, options);
+		await pool.query(
+			"UPDATE payout_attempts SET provider_transfer_id='acht_rate_review' WHERE id=$1",
+			[attemptId],
+		);
+		const evidence = {
+			id: "evt_rate_review",
+			type: "ach.outgoing_transfer.noc",
+			created_at: "2026-12-20T12:00:00Z",
+			data: {
+				id: "acht_rate_review",
+				bank_account_id: "bacc_demo",
+				amount: 2500,
+				type: "CREDIT",
+				currency_code: "USD",
+			},
+		};
+		await ingestColumnEvent(
+			pool,
+			Buffer.from(JSON.stringify(evidence)),
+			"backfill",
+			"test_key",
+		);
+		expect(await retryUnknownPayoutAttempt(pool, attemptId, options)).toBe(
+			"unknown",
+		);
+		expect(fetcher).toHaveBeenCalledTimes(1);
 	});
 
 	it("monitors completed transfers for a late return without posting twice", async () => {
@@ -372,13 +486,21 @@ describe("payout batch creation", () => {
 			fetcher,
 		});
 		for (let i = 0; i < 3; i += 1)
-			await syncPayoutBatch(pool, batch.id, { apiKey: "test_key", fetcher });
+			await syncPayoutBatch(pool, batch.id, {
+				apiKey: "test_key",
+				bankAccountId: "bacc_demo",
+				fetcher,
+			});
 		const monitored = await pool.query<{ provider_status: string }>(
 			"SELECT provider_status FROM payout_attempts WHERE id=$1",
 			[attemptId],
 		);
 		expect(monitored.rows[0]?.provider_status).toBe("completed");
-		await syncPayoutBatch(pool, batch.id, { apiKey: "test_key", fetcher });
+		await syncPayoutBatch(pool, batch.id, {
+			apiKey: "test_key",
+			bankAccountId: "bacc_demo",
+			fetcher,
+		});
 		await resolvePayoutAttempt(
 			pool,
 			attemptId,
@@ -459,13 +581,25 @@ describe("payout batch creation", () => {
 			fetcher,
 		});
 		await expect(
-			syncPayoutBatch(pool, batch.id, { apiKey: "test_key", fetcher }),
+			syncPayoutBatch(pool, batch.id, {
+				apiKey: "test_key",
+				bankAccountId: "bacc_demo",
+				fetcher,
+			}),
 		).rejects.toThrow("does not match");
 		await expect(
-			syncPayoutBatch(pool, batch.id, { apiKey: "test_key", fetcher }),
+			syncPayoutBatch(pool, batch.id, {
+				apiKey: "test_key",
+				bankAccountId: "bacc_demo",
+				fetcher,
+			}),
 		).rejects.toThrow("does not match");
 		await expect(
-			syncPayoutBatch(pool, batch.id, { apiKey: "test_key", fetcher }),
+			syncPayoutBatch(pool, batch.id, {
+				apiKey: "test_key",
+				bankAccountId: "bacc_demo",
+				fetcher,
+			}),
 		).rejects.toThrow("does not match");
 		const state = await pool.query<{ status: string }>(
 			"SELECT status FROM payout_attempts WHERE id = $1",
@@ -597,7 +731,8 @@ describe("payout batch creation", () => {
 
 		const app = buildApp(pool, {
 			bankMode: "column",
-			columnApiKey: "test_column_key",
+			columnApiKey: "test_key",
+			columnBankAccountId: "bacc_demo",
 			columnFetcher: fetcher,
 		});
 		try {

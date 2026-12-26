@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import type { Pool } from "pg";
-import { getAchTransfer } from "../providers/column";
+import { assertSandboxKey, getAchTransfer } from "../providers/column";
 import {
 	refreshBatchStatus,
 	refreshBatchStatusInTransaction,
@@ -13,10 +14,12 @@ interface Attempt {
 	status: string;
 	provider_mode: "column" | "replay" | null;
 	provider_request: { bankAccountId: string; amount: string } | null;
+	provider_key_fingerprint: string | null;
 }
 
 export interface SyncPayoutOptions {
 	apiKey: string;
+	bankAccountId: string;
 	fetcher?: typeof fetch | undefined;
 }
 
@@ -25,13 +28,16 @@ export async function syncPayoutBatch(
 	batchId: string,
 	options: SyncPayoutOptions,
 ): Promise<{ settled: number; returned: number; pending: number }> {
+	assertSandboxKey(options.apiKey);
+	if (!options.bankAccountId)
+		throw new Error("A configured sandbox account is required for sync.");
 	const batch = await pool.query(
 		"SELECT id FROM payout_batches WHERE id::text = $1",
 		[batchId],
 	);
 	if (!batch.rowCount) throw new Error("Payout batch not found.");
 	const attempts = await pool.query<Attempt>(
-		`SELECT id, batch_id, provider_transfer_id, status, provider_request, provider_mode FROM payout_attempts
+		`SELECT id, batch_id, provider_transfer_id, status, provider_request, provider_mode, provider_key_fingerprint FROM payout_attempts
 		 WHERE batch_id = $1 AND status IN ('initiated', 'submitted', 'settled')
 		 ORDER BY created_at, id`,
 		[batchId],
@@ -54,6 +60,16 @@ async function syncAttempt(
 	if (attempt.provider_mode !== "column") {
 		throw new Error(
 			"Payout provider mode does not match; inspect the original attempt manually.",
+		);
+	}
+	const fingerprint = createHash("sha256").update(options.apiKey).digest("hex");
+	if (
+		!attempt.provider_key_fingerprint ||
+		attempt.provider_key_fingerprint !== fingerprint ||
+		attempt.provider_request?.bankAccountId !== options.bankAccountId
+	) {
+		throw new Error(
+			"Sandbox credential or account does not match the original attempt; review manually.",
 		);
 	}
 	const transfer = await getAchTransfer(
@@ -102,14 +118,24 @@ async function syncAttempt(
 			status: string;
 			provider_mode: string;
 			obligation_id: string;
+			provider_key_fingerprint: string | null;
+			provider_request: { bankAccountId: string; amount: string } | null;
 		}>(
-			"SELECT status, provider_mode, obligation_id FROM payout_attempts WHERE id=$1 FOR UPDATE",
+			"SELECT status, provider_mode, obligation_id, provider_key_fingerprint, provider_request FROM payout_attempts WHERE id=$1 FOR UPDATE",
 			[attempt.id],
 		);
 		const row = current.rows[0];
 		if (!row || row.provider_mode !== "column")
 			throw new Error(
 				"Payout provider mode does not match; inspect the original attempt manually.",
+			);
+		if (
+			row.provider_key_fingerprint !== fingerprint ||
+			row.provider_request?.bankAccountId !== options.bankAccountId ||
+			row.provider_request.amount !== expected.amount
+		)
+			throw new Error(
+				"Sandbox credential or account scope changed; review manually.",
 			);
 		await client.query("SELECT id FROM obligations WHERE id=$1 FOR UPDATE", [
 			row.obligation_id,

@@ -1,5 +1,5 @@
 import { Theme } from "@radix-ui/themes";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import "@radix-ui/themes/styles.css";
@@ -21,9 +21,11 @@ import { ReconciliationPanel } from "./components/ReconciliationPanel";
 import { useOperations } from "./hooks/useOperations";
 import { request, setOperatorToken } from "./lib/api";
 import { formatUsd } from "./lib/money";
+import { parseOverview } from "./lib/overview";
 import type { Overview } from "./types";
 
 function App() {
+	const refreshSequence = useRef(0);
 	const [overview, setOverview] = useState<Overview | null>(null);
 	const [loadError, setLoadError] = useState("");
 	const [notice, setNotice] = useState("");
@@ -38,9 +40,11 @@ function App() {
 	);
 
 	const refresh = useCallback(async (): Promise<void> => {
+		const sequence = ++refreshSequence.current;
 		try {
 			const data = await request<Overview>("/api/overview");
-			setOverview(data);
+			if (sequence !== refreshSequence.current) return;
+			setOverview(parseOverview(data));
 			const due = new Set(
 				data.obligations
 					.filter(({ status }) => status === "due")
@@ -57,6 +61,7 @@ function App() {
 				),
 			);
 		} catch (error) {
+			if (sequence !== refreshSequence.current) return;
 			setLoadError(
 				error instanceof Error ? error.message : "Could not load operations.",
 			);

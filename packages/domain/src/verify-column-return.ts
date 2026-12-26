@@ -13,12 +13,7 @@ export function validateColumnReturnReplay(
 	const findings: string[] = [];
 	if (
 		evidence.scenario !== "late_return" ||
-		evidence.attemptIds.length !== 1 ||
-		replay.attemptCount !== 1 ||
-		evidence.requestKeys.length !== 1 ||
-		evidence.transferIds.length !== 1 ||
-		evidence.transferIds[0] !== replay.expected.transferId ||
-		evidence.amountMinor !== replay.expected.amountMinor
+		!hasMatchingIdentity(evidence, replay)
 	) {
 		findings.push(
 			"Column replay must describe one payout attempt and transfer.",
@@ -29,19 +24,7 @@ export function validateColumnReturnReplay(
 		replay.deliveries.map(({ event }) => event),
 		replay.report,
 	);
-	if (
-		trace.status !== "Return observed" ||
-		trace.stages.some(
-			(stage) => stage.result !== "Event and report row correlate",
-		) ||
-		replay.attemptStatus !== "returned" ||
-		replay.obligationStatus !== "due" ||
-		!trace.timeline.some(
-			(event) =>
-				event.type === returnedEvent &&
-				event.returnCodes.includes(replay.returnCode),
-		)
-	) {
+	if (!hasCorroboratedReturn(trace, replay)) {
 		findings.push(
 			"Column replay must corroborate settlement and return and reopen the payable.",
 		);
@@ -92,6 +75,40 @@ export function validateColumnReturnReplay(
 		);
 	}
 	return findings;
+}
+
+function hasMatchingIdentity(
+	evidence: IncidentEvidence,
+	replay: ColumnReturnReplay,
+): boolean {
+	const oneAttempt = () =>
+		evidence.attemptIds.length === 1 && replay.attemptCount === 1;
+	const oneTransfer = () =>
+		evidence.requestKeys.length === 1 && evidence.transferIds.length === 1;
+	const matchingTransfer = () =>
+		evidence.transferIds[0] === replay.expected.transferId &&
+		evidence.amountMinor === replay.expected.amountMinor;
+	return oneAttempt() && oneTransfer() && matchingTransfer();
+}
+
+function hasCorroboratedReturn(
+	trace: ReturnType<typeof traceColumnEvidence>,
+	replay: ColumnReturnReplay,
+): boolean {
+	const matchedStages = () =>
+		trace.status === "Return observed" &&
+		!trace.stages.some(
+			(stage) => stage.result !== "Event and report row correlate",
+		);
+	const reopened = () =>
+		replay.attemptStatus === "returned" && replay.obligationStatus === "due";
+	const matchingReturn = () =>
+		trace.timeline.some(
+			(event) =>
+				event.type === returnedEvent &&
+				event.returnCodes.includes(replay.returnCode),
+		);
+	return matchedStages() && reopened() && matchingReturn();
 }
 
 function validDeliveryDecisions(replay: ColumnReturnReplay): boolean {

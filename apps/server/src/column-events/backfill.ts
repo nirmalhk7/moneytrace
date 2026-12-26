@@ -64,8 +64,8 @@ export async function getColumnBackfill(
 		`SELECT event_id AS id, event_type AS type, created_at AS "createdAt", source, disposition, reason, disputed,
 		 payload #>> '{data,notification_of_changes,change_code}' AS "nocChangeCode",
 		 jsonb_path_query_array(payload, '$.data.return_details[*].return_code') AS "returnCodes"
-	 FROM column_event_inbox WHERE transfer_id=$1 ORDER BY created_at DESC, event_id DESC LIMIT 100`,
-		[row.transferId],
+	 FROM column_event_inbox WHERE transfer_id=$1 AND key_fingerprint=$2 ORDER BY created_at DESC, event_id DESC LIMIT 100`,
+		[row.transferId, fingerprint(apiKey)],
 	);
 	return {
 		...row,
@@ -147,6 +147,7 @@ export async function advanceColumnBackfill(
 				pool,
 				Buffer.from(JSON.stringify(event)),
 				"backfill",
+				apiKey,
 			);
 			if (result.conflict)
 				throw new Error("Conflicting event copies require manual review.");

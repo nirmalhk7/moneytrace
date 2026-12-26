@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ColumnEvidenceReplay } from "./ColumnEvidenceReplay";
+import { HeldAchDemo } from "./HeldAchDemo";
 
 type Stage = "draft" | "approved" | "unknown" | "settled" | "returned";
 
@@ -86,6 +87,7 @@ export function PublicDemo() {
 				</div>
 			</section>
 			<ColumnEvidenceReplay fixtureOnly />
+			<HeldAchDemo />
 		</main>
 	);
 }

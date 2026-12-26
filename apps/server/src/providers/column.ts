@@ -108,7 +108,10 @@ export async function fetchWithRateLimitRetry(
 ): Promise<Response> {
 	for (let retry = 0; ; retry += 1) {
 		const response = await fetcher(url, init);
-		if (response.status !== 429 || retry === 5) return response;
+		// A write must return to the payout state machine before any retry so
+		// current review evidence and obligation eligibility are checked again.
+		if (response.status !== 429 || retry === 5 || init.method !== "GET")
+			return response;
 		await response.body?.cancel();
 		// Positive jitter avoids retrying before Column's recommended base delay.
 		const base = Math.min(30_000, 1_000 * 2 ** retry);

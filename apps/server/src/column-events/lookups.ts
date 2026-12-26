@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { assertSandboxKey, fetchWithRateLimitRetry } from "../providers/column";
+import { safeEvidence } from "./safe-evidence";
 
 const time = z.string().datetime({ offset: true });
 const inputSchema = z.discriminatedUnion("kind", [
@@ -92,7 +93,17 @@ export async function getLookup(pool: Pool, id: string, apiKey: string) {
 		"SELECT page_number AS page,observed FROM column_evidence_lookup_pages WHERE run_id=$1 ORDER BY page_number",
 		[id],
 	);
-	return { ...result.rows[0], evidence: entries.rows };
+	return {
+		...result.rows[0],
+		evidence: entries.rows.map((entry) => ({
+			...entry,
+			observed: Array.isArray(entry.observed)
+				? entry.observed.map((value: unknown) =>
+						safeEvidence(object.parse(value), result.rows[0].kind),
+					)
+				: [],
+		})),
+	};
 }
 
 type Run = {
@@ -109,8 +120,8 @@ type LookupPage = {
 	reason: string | null;
 };
 function lookupPath(run: Run): string {
-	const query = new URLSearchParams({ limit: "100" });
 	if (run.kind === "returns") {
+		const query = new URLSearchParams({ limit: "100" });
 		if (!run.created_from || !run.created_to)
 			throw new Error("Lookup time window is missing.");
 		query.set("created.gte", run.created_from.toISOString());
@@ -118,7 +129,7 @@ function lookupPath(run: Run): string {
 		return `/transfers/ach/returns?${query}`;
 	}
 	if (!run.event_id) throw new Error("Lookup event is missing.");
-	return `/webhook-deliveries/event/${encodeURIComponent(run.event_id)}?${query}`;
+	return `/webhook-deliveries/event/${encodeURIComponent(run.event_id)}`;
 }
 function parseLookupPage(run: Run, body: unknown): LookupPage {
 	let rows: z.infer<typeof object>[];
@@ -158,7 +169,11 @@ function parseLookupPage(run: Run, body: unknown): LookupPage {
 		run.kind === "returns"
 			? rows.filter((row) => row.ach_transfer_id === run.transfer_id)
 			: rows;
-	return { observed, state, reason };
+	return {
+		observed: observed.map((row) => safeEvidence(row, run.kind)),
+		state,
+		reason,
+	};
 }
 async function saveLookupPage(
 	pool: Pool,

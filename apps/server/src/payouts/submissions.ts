@@ -122,9 +122,18 @@ async function submitAttempt(
 		let pending: Promise<{ id: string; status: string }> | undefined;
 		try {
 			await client.query("BEGIN");
-			await client.query("SELECT id FROM obligations WHERE id=$1 FOR UPDATE", [
-				attempt.obligation_id,
-			]);
+			const obligation = await client.query<{ status: string }>(
+				"SELECT status FROM obligations WHERE id=$1 FOR UPDATE",
+				[attempt.obligation_id],
+			);
+			if (obligation.rows[0]?.status !== "in_progress") {
+				await client.query(
+					"UPDATE payout_attempts SET status=$3, error_message='Obligation is no longer eligible for submission.', submission_claim_id=NULL, updated_at=now() WHERE id=$1 AND status='submitting' AND submission_claim_id=$2",
+					[attempt.id, claimId, requestStatus],
+				);
+				await client.query("COMMIT");
+				return;
+			}
 			const review = await client.query(
 				`SELECT 1 FROM payout_attempts pa WHERE pa.obligation_id=$1 AND (
 				 EXISTS (SELECT 1 FROM column_event_inbox ce WHERE ce.transfer_id=pa.provider_transfer_id AND (ce.disputed=true OR (ce.disposition='review' AND ce.event_type LIKE 'ach.outgoing_transfer.%')))

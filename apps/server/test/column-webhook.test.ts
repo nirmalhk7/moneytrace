@@ -93,6 +93,37 @@ describe("signed Column webhook boundary", () => {
 		await cleanup();
 	});
 
+	it("does not apply or store a signed event under another sandbox credential", async () => {
+		const app = buildApp(pool, { ...config, columnApiKey: "test_other" });
+		try {
+			const raw = JSON.stringify(event("evt_wrong_scope", "settled"));
+			const response = await app.inject({
+				method: "POST",
+				url: "/api/column/webhook",
+				headers: headers(raw),
+				payload: raw,
+			});
+			expect(response.json().disposition).toBe("review");
+			expect(
+				(
+					await pool.query(
+						"SELECT 1 FROM column_event_inbox WHERE event_id=$1",
+						["evt_wrong_scope"],
+					)
+				).rowCount,
+			).toBe(0);
+			expect(
+				(
+					await pool.query("SELECT status FROM payout_attempts WHERE id=$1", [
+						attemptId,
+					])
+				).rows[0]?.status,
+			).toBe("submitted");
+		} finally {
+			await app.close();
+		}
+	});
+
 	it("authenticates exact raw bytes and endpoint before storing anything", async () => {
 		const app = buildApp(pool, config);
 		try {
@@ -232,7 +263,11 @@ describe("signed Column webhook boundary", () => {
 				}),
 			);
 			await expect(
-				syncPayoutBatch(pool, batchId, { apiKey: "test_key", fetcher }),
+				syncPayoutBatch(pool, batchId, {
+					apiKey: "test_key",
+					bankAccountId: "bacc_test",
+					fetcher,
+				}),
 			).rejects.toThrow("requires manual review");
 			expect(
 				(

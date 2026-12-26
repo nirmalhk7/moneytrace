@@ -9,17 +9,15 @@ const input = z.object({
 	from: timestamp,
 	to: timestamp,
 });
-const row = z
-	.object({
-		activity_line_item_id: z.string().min(1).max(160),
-		amount: z.number().int().safe(),
-		bank_account_id: z.string(),
-		running_balance: z.number().int().safe(),
-		settlement_date: timestamp,
-		transaction_id: z.string().min(1),
-		type: z.string().min(1),
-	})
-	.passthrough();
+const row = z.object({
+	activity_line_item_id: z.string().min(1).max(160),
+	amount: z.number().int().safe(),
+	bank_account_id: z.string(),
+	running_balance: z.number().int().safe(),
+	settlement_date: timestamp,
+	transaction_id: z.string().min(1),
+	type: z.string().min(1),
+});
 const pageSchema = z.object({
 	activity_line_items: z.array(row).max(100),
 	currency_code: z.literal("USD"),
@@ -84,7 +82,10 @@ async function readSnapshot(
 			[id, limit],
 		);
 		await client.query("COMMIT");
-		return { scope: run.rows[0], rows: rows.rows.map((item) => item.payload) };
+		return {
+			scope: run.rows[0],
+			rows: rows.rows.map((item) => row.parse(item.payload)),
+		};
 	} catch (error) {
 		await client.query("ROLLBACK");
 		throw error;

@@ -465,13 +465,18 @@ function registerPayoutSyncRoutes(
 	app.post<{ Params: { batchId: string } }>(
 		"/api/payout-batches/:batchId/sync",
 		async (request) => {
-			if (config.bankMode !== "column" || !config.columnApiKey) {
+			if (
+				config.bankMode !== "column" ||
+				!config.columnApiKey ||
+				!config.columnBankAccountId
+			) {
 				throw new Error(
 					"Column transfer sync requires Column sandbox mode and an API key.",
 				);
 			}
 			return syncPayoutBatch(pool, request.params.batchId, {
 				apiKey: config.columnApiKey,
+				bankAccountId: config.columnBankAccountId,
 				fetcher: config.columnFetcher,
 			});
 		},

@@ -98,6 +98,7 @@ describe("sandbox event backfill", () => {
 			settlement_date,
 			transaction_id: range.transferId,
 			type: "ACH",
+			account_number: "private-activity-field",
 		});
 		const fetcher = vi
 			.fn<typeof fetch>()
@@ -116,6 +117,7 @@ describe("sandbox event backfill", () => {
 				}),
 			);
 		const first = await advanceActivityRun(pool, run.id, "test_key", fetcher);
+		expect(JSON.stringify(first)).not.toContain("private-activity-field");
 		expect(first).toMatchObject({
 			status: "ready",
 			pages: 1,
@@ -457,6 +459,7 @@ describe("sandbox event backfill", () => {
 			pool,
 			Buffer.from(JSON.stringify(payload)),
 			"backfill",
+			"test_key",
 		);
 		const run = await startColumnBackfill(pool, range, "test_key");
 		const state = await getColumnBackfill(pool, run.id, "test_key");
@@ -482,7 +485,8 @@ describe("sandbox event backfill", () => {
 						ach_transfer_id: range.transferId,
 						created_at: "2026-12-20T12:00:00Z",
 						status: "DISHONORED",
-						details: [{ return_code: "R02" }],
+						details: [{ return_code: "R02", account_number: "secret-nested" }],
+						account_number: "secret-top-level",
 					},
 					{
 						ach_transfer_id: "acht_other",
@@ -497,6 +501,7 @@ describe("sandbox event backfill", () => {
 		const first = await advanceLookup(pool, run.id, "test_key", fetcher);
 		expect(first.state).toBe("complete");
 		expect(first.evidence[0]?.observed).toHaveLength(1);
+		expect(JSON.stringify(first.evidence)).not.toContain("secret-");
 		expect((await getLookup(pool, run.id, "test_key")).pages).toBe(1);
 		expect(
 			(
@@ -586,6 +591,7 @@ describe("sandbox event backfill", () => {
 				),
 			),
 			"backfill",
+			"test_key",
 		);
 		const run = await startLookup(
 			pool,
@@ -613,6 +619,7 @@ describe("sandbox event backfill", () => {
 		expect(String(fetcher.mock.calls[0]?.[0])).toContain(
 			"/webhook-deliveries/event/evt_delivery",
 		);
+		expect(String(fetcher.mock.calls[0]?.[0])).not.toContain("?");
 		await expect(
 			advanceLookup(pool, run.id, "test_other", fetcher),
 		).rejects.toThrow();

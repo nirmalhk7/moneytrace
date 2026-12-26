@@ -57,7 +57,12 @@ export function registerColumnWebhook(
 					.send({ error: "Invalid webhook authentication." });
 			}
 			try {
-				const result = await ingestColumnEvent(pool, request.body, "webhook");
+				const result = await ingestColumnEvent(
+					pool,
+					request.body,
+					"webhook",
+					config.columnApiKey,
+				);
 				return reply.status(result.conflict ? 409 : 202).send(result);
 			} catch (error) {
 				if (error instanceof InvalidColumnEvent)

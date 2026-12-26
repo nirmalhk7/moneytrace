@@ -52,6 +52,24 @@ export function FailureLabPanel({ enabled }: { enabled: boolean }) {
 				method: "POST",
 				body: JSON.stringify({ scenario }),
 			});
+			try {
+				if (
+					!result ||
+					!result.evidence ||
+					!Array.isArray(result.evidence.observations) ||
+					result.evidence.observations.some(
+						(observation) =>
+							typeof observation.kind !== "string" ||
+							typeof observation.value !== "string",
+					)
+				)
+					throw new Error("Invalid observations");
+				verifyIncidentEvidence(result.evidence);
+			} catch {
+				throw new Error(
+					"Replay evidence is incomplete. Try the scenario again.",
+				);
+			}
 			setRun(result);
 		} catch (cause) {
 			setError(
@@ -129,7 +147,7 @@ export function FailureLabPanel({ enabled }: { enabled: boolean }) {
 								))}
 							</ol>
 						)}
-						{run.evidence.columnReplay && (
+						{run.evidence.columnReplay && localVerification?.valid && (
 							<ColumnReturnResult
 								key={run.evidence.runId}
 								evidence={run.evidence}
