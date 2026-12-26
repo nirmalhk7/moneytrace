@@ -6,6 +6,7 @@ import { AccountReportDemo } from "./AccountReportDemo";
 import { BookHoldDemo } from "./BookHoldDemo";
 import { InboundAchDemo } from "./InboundAchDemo";
 import { SyntheticFailureLab } from "./SyntheticFailureLab";
+import { SyntheticPreflight } from "./SyntheticPreflight";
 import { TargetedReturnDemo } from "./TargetedReturnDemo";
 
 describe("synthetic operator workflows", () => {
@@ -30,6 +31,7 @@ describe("synthetic operator workflows", () => {
 						<BookHoldDemo />
 						<AccountReportDemo />
 						<SyntheticFailureLab />
+						<SyntheticPreflight />
 						<TargetedReturnDemo />
 					</>,
 				),
@@ -56,6 +58,18 @@ describe("synthetic operator workflows", () => {
 			);
 			await click("Hide return report row");
 			expect(container.textContent).toContain("difference requires review");
+			expect(container.textContent).toContain("locked unresolved");
+			await click("Check fixture");
+			expect(container.textContent).toContain("modeled check passes");
+			const preflight =
+				container.querySelector<HTMLSelectElement>("#preflight-fixture");
+			if (!preflight) throw new Error("Missing preflight selector");
+			await act(async () => {
+				preflight.value = "unmapped";
+				preflight.dispatchEvent(new Event("change", { bubbles: true }));
+			});
+			await click("Check fixture");
+			expect(container.textContent).toContain("modeled payout blocked");
 			await click("Late return");
 			expect(container.textContent).toContain(
 				"Targeted synthetic return evidence",

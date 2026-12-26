@@ -16,7 +16,9 @@ import { ScenarioControls } from "./ScenarioControls";
 type Trace = ReturnType<typeof traceColumnEvidence>;
 const maxFileSize = 5_000_000;
 
-export function ColumnEvidenceReplay({ fixtureOnly = false }: { fixtureOnly?: boolean }) {
+export function ColumnEvidenceReplay({
+	fixtureOnly = false,
+}: { fixtureOnly?: boolean }) {
 	const [step, setStep] = useState<number | null>(null);
 	const [upload, setUpload] = useState<Trace | null>(null);
 	const [error, setError] = useState("");
@@ -88,7 +90,10 @@ export function ColumnEvidenceReplay({ fixtureOnly = false }: { fixtureOnly?: bo
 			<h3 id="column-evidence-heading">Payout case file</h3>
 			<p>
 				Trace one expected ACH payout through event deliveries and an account
-				transaction report. {fixtureOnly ? "This walkthrough uses synthetic data only." : "Files stay in this tab."}
+				transaction report.{" "}
+				{fixtureOnly
+					? "This walkthrough uses synthetic data only."
+					: "Files stay in this tab."}
 			</p>
 			<button
 				type="button"
@@ -98,10 +103,12 @@ export function ColumnEvidenceReplay({ fixtureOnly = false }: { fixtureOnly?: bo
 			>
 				Run synthetic walkthrough
 			</button>
-			{!fixtureOnly && <EvidenceFiles
-				busy={busy}
-				onSubmit={(event) => void compareFiles(event)}
-			/>}
+			{!fixtureOnly && (
+				<EvidenceFiles
+					busy={busy}
+					onSubmit={(event) => void compareFiles(event)}
+				/>
+			)}
 			{error && (
 				<p className="report-message error-message" role="alert">
 					{error}

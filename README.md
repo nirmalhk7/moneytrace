@@ -3,7 +3,9 @@
 Money Trace is a local payout-operations console for a small contractor
 marketplace. It records a job’s gross amount, contractor allocations, and
 platform fee; approval creates payable obligations and a balanced journal.
-Operators can model ACH payouts in replay mode, inspect each attempt, and manually retry returned payouts. The public site is a browser-only synthetic walkthrough.
+Operators can model ACH payouts in replay mode, inspect each attempt, and
+manually retry returned payouts. The public site is a browser-only synthetic
+walkthrough.
 
 The reconciliation workspace imports Column `bank_account_transaction` JSON
 reports, compares provider transactions with payout attempts and ledger
@@ -32,9 +34,9 @@ port `3001`; it applies database migrations on startup. The included database
 starts with three sample contractors and $10,000 of prefunded cash and
 unallocated customer funds.
 
-The default local replay API has no operator authentication and its data is shared by
-all local clients. Keep it on loopback, use synthetic data only, and do not
-expose it or its database to untrusted users.
+The default local replay API has no operator authentication and its data is
+shared by all local clients. Keep it on loopback, use synthetic data only, and
+do not expose it or its database to untrusted users.
 
 For a local, token-gated replay, set `BANK_MODE=operator-replay` and set
 `OPERATOR_TOKEN` to a freshly generated 64-character lowercase hexadecimal

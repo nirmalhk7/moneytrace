@@ -26,10 +26,49 @@ export function AccountReportDemo() {
 					Report change {reportDelta < 0 ? "-$90.00" : "$0.00"} · journal change
 					$0.00 ·{" "}
 					{reportDelta === journalDelta
-						? "matched fixture"
-						: "difference requires review"}
+						? "available matches · locked unresolved"
+						: "available difference requires review · locked unresolved"}
 				</output>
 			</p>
+			<div className="table-wrap">
+				<table>
+					<caption>Fixture balance buckets (USD)</caption>
+					<thead>
+						<tr>
+							<th>Bucket</th>
+							<th>Opening</th>
+							<th>Report change</th>
+							<th>Journal change</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr>
+							<td>Available</td>
+							<td>$10,000.00</td>
+							<td>{reportDelta < 0 ? "-$90.00" : "$0.00"}</td>
+							<td>$0.00</td>
+						</tr>
+						<tr>
+							<td>Pending</td>
+							<td>$0.00</td>
+							<td>$0.00</td>
+							<td>$0.00</td>
+						</tr>
+						<tr>
+							<td>Holding</td>
+							<td>$0.00</td>
+							<td>$0.00</td>
+							<td>$0.00</td>
+						</tr>
+						<tr>
+							<td>Locked</td>
+							<td>$0.00</td>
+							<td>$0.00</td>
+							<td>Not modeled</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
 			<p>
 				Closing report balance: ${10000 + reportDelta}.00. This arithmetic
 				exercise does not establish statement completeness or provider

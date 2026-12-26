@@ -1,6 +1,10 @@
 # Money Trace for Column
 
-**Current boundary:** the public deployment serves synthetic browser-only fixtures and rejects all API requests. Column-backed startup and the smoke CLI are disabled pending authenticated operator controls and verified isolated sandbox entities. Descriptions of Column-mode routes below document implementation and mocked tests, not currently enabled operation.
+**Current boundary:** the public deployment serves synthetic browser-only
+fixtures and rejects all API requests. Column-backed startup and the smoke CLI
+are disabled pending authenticated operator controls and verified isolated
+sandbox entities. Descriptions of Column-mode routes below document
+implementation and mocked tests, not currently enabled operation.
 
 The public held ACH walkthrough is a browser-only model. It does not verify
 Column settlement or send requests. A held credit is reserved, while clearing
@@ -127,8 +131,9 @@ this local guard does not prove that a key is valid or that a sandbox account
 is enabled. Tests use mocked HTTP responses, not authenticated Column access.
 A submitted request records its first possible submission time and original
 parameters before the network call. Recovery is blocked after 29 days, or when
-that timestamp or request snapshot is absent; 429 responses use bounded
-exponential backoff with jitter and an exhausted 429 remains unknown. A stale
+that timestamp or request snapshot is absent. Rate-limited writes are not
+retried automatically: a 429 remains unknown until an explicit same-attempt
+recovery checks current review and eligibility state. A stale
 `submitting` claim can be recovered after five minutes with the original
 key and request; fencing prevents a delayed old response from posting twice.
 Cross-mode recovery and resolution are refused. Older attempts with ambiguous

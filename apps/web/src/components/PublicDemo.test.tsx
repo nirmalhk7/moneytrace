@@ -5,6 +5,42 @@ import { describe, expect, it, vi } from "vitest";
 import { PublicDemo } from "./PublicDemo";
 
 describe("public synthetic demo", () => {
+	it("shows and repairs a missing synthetic ledger entry without sending a payment", async () => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		const container = document.createElement("div");
+		const root = createRoot(container);
+		const button = (label: string) => {
+			const found = [...container.querySelectorAll("button")].find(
+				(item) => item.textContent === label,
+			);
+			if (!found) throw new Error(`Missing button ${label}`);
+			return found;
+		};
+		try {
+			await act(async () => root.render(<PublicDemo />));
+			await act(async () => button("Approve job").click());
+			await act(async () => button("Simulate missing ledger").click());
+			expect(container.textContent).toContain(
+				"local settlement journal is missing",
+			);
+			expect(container.textContent).toContain(
+				"Bank cash $1,000.00 · reserved $0.00 · contractor payable $90.00",
+			);
+			await act(async () => button("Repair synthetic ledger").click());
+			expect(container.textContent).toContain(
+				"Bank cash $910.00 · reserved $0.00 · contractor payable $0.00",
+			);
+			expect(container.textContent).toContain(
+				"Synthetic ledger repaired from fixture report",
+			);
+			expect(fetchSpy).not.toHaveBeenCalled();
+		} finally {
+			await act(async () => root.unmount());
+			fetchSpy.mockRestore();
+			vi.unstubAllGlobals();
+		}
+	});
 	it("keeps each mounted session separate", async () => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		const first = document.createElement("div");
