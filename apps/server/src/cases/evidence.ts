@@ -19,6 +19,12 @@ const dispositionSchema = z.object({
 });
 
 export function registerCaseEvidenceRoutes(app: FastifyInstance, pool: Pool) {
+	registerEvidenceLinkRoute(app, pool);
+	registerDispositionRoute(app, pool);
+	registerCaseExportRoute(app, pool);
+}
+
+function registerEvidenceLinkRoute(app: FastifyInstance, pool: Pool) {
 	app.post("/api/exception-cases/evidence", async (request, reply) => {
 		const input = parseBody(linkSchema, request.body);
 		const result = await pool.query(
@@ -41,7 +47,9 @@ export function registerCaseEvidenceRoutes(app: FastifyInstance, pool: Pool) {
 			.code(404)
 			.send({ error: "Obligation or report row not found." });
 	});
+}
 
+function registerDispositionRoute(app: FastifyInstance, pool: Pool) {
 	app.post("/api/exception-cases/dispositions", async (request, reply) => {
 		const input = parseBody(dispositionSchema, request.body);
 		const result = await pool.query(
@@ -55,7 +63,9 @@ export function registerCaseEvidenceRoutes(app: FastifyInstance, pool: Pool) {
 			return reply.code(404).send({ error: "Obligation not found." });
 		return reply.code(201).send({ recorded: true });
 	});
+}
 
+function registerCaseExportRoute(app: FastifyInstance, pool: Pool) {
 	app.get<{ Querystring: { source?: string; externalId?: string } }>(
 		"/api/exception-cases/export",
 		async (request, reply) => {

@@ -122,7 +122,7 @@ export function ExternalObligations() {
 	);
 }
 
-function CaseActions({ item }: { item: ExternalObligation }) {
+function useCaseActions(item: ExternalObligation) {
 	const [error, setError] = useState("");
 	const [message, setMessage] = useState("");
 	const [evidence, setEvidence] = useState<
@@ -208,6 +208,12 @@ function CaseActions({ item }: { item: ExternalObligation }) {
 			);
 		}
 	}
+	return { error, message, evidence, loadCase, submit, exportCase };
+}
+
+function CaseActions({ item }: { item: ExternalObligation }) {
+	const { error, message, evidence, loadCase, submit, exportCase } =
+		useCaseActions(item);
 	return (
 		<details
 			onToggle={(event) => {
@@ -228,7 +234,31 @@ function CaseActions({ item }: { item: ExternalObligation }) {
 					{row.accountMatches ? "Account matches" : "Account conflict"}
 				</p>
 			))}
-			<form onSubmit={(event) => void submit(event, "evidence")}>
+			<CaseForms onSubmit={(event, kind) => void submit(event, kind)} />
+			<button
+				type="button"
+				className="button outline small"
+				onClick={() => void exportCase()}
+			>
+				Export case JSON
+			</button>
+			{message && <output>{message}</output>}
+			{error && <p role="alert">{error}</p>}
+		</details>
+	);
+}
+
+function CaseForms({
+	onSubmit,
+}: {
+	onSubmit: (
+		event: FormEvent<HTMLFormElement>,
+		kind: "evidence" | "dispositions",
+	) => void;
+}) {
+	return (
+		<>
+			<form onSubmit={(event) => onSubmit(event, "evidence")}>
 				<label>
 					Report ID <input name="reportId" required maxLength={160} />
 				</label>
@@ -239,7 +269,7 @@ function CaseActions({ item }: { item: ExternalObligation }) {
 					Link evidence
 				</button>
 			</form>
-			<form onSubmit={(event) => void submit(event, "dispositions")}>
+			<form onSubmit={(event) => onSubmit(event, "dispositions")}>
 				<label>
 					Disposition{" "}
 					<select name="decision">
@@ -254,15 +284,6 @@ function CaseActions({ item }: { item: ExternalObligation }) {
 					Record disposition
 				</button>
 			</form>
-			<button
-				type="button"
-				className="button outline small"
-				onClick={() => void exportCase()}
-			>
-				Export case JSON
-			</button>
-			{message && <output>{message}</output>}
-			{error && <p role="alert">{error}</p>}
-		</details>
+		</>
 	);
 }
