@@ -41,6 +41,7 @@ export function ReconciliationPanel() {
 		setData(await loadReconciliation());
 	}, []);
 	const handleRefresh = useCallback(() => {
+		setError("");
 		void refresh().catch((cause: unknown) =>
 			setError(errorMessage(cause, "Could not refresh.")),
 		);
@@ -65,7 +66,7 @@ export function ReconciliationPanel() {
 			await refresh();
 			setNotice(
 				result.importedRows
-					? `Imported ${result.importedRows} transaction rows.`
+					? `Imported ${result.importedRows} transaction ${result.importedRows === 1 ? "row" : "rows"}.`
 					: "This report was already imported; existing evidence is unchanged.",
 			);
 		} catch (cause) {
@@ -160,11 +161,15 @@ function ReconciliationView({
 	onRepairLedger: (reportId: string, rowNumber: number) => void;
 }) {
 	return (
-		<section className="panel reconciliation-panel" id="reconciliation">
+		<section
+			className="panel reconciliation-panel"
+			id="reconciliation"
+			tabIndex={-1}
+			aria-labelledby="reconciliation-title"
+		>
 			<div className="panel-heading">
 				<div>
-					<div className="section-kicker">MONEY TRACE</div>
-					<h2>Settlement reconciliation</h2>
+					<h2 id="reconciliation-title">Settlement reconciliation</h2>
 					<p>
 						Compare payout attempts and ledger entries with Column report
 						evidence.
@@ -199,7 +204,15 @@ function ReconciliationView({
 			{notice && (
 				<output className="report-message success-message">{notice}</output>
 			)}
-			<FindingsTable data={data} busy={busy} onRepair={onRepairLedger} />
+			{data ? (
+				<FindingsTable data={data} busy={busy} onRepair={onRepairLedger} />
+			) : (
+				!error && (
+					<output className="table-empty-message">
+						Loading reconciliation…
+					</output>
+				)
+			)}
 		</section>
 	);
 }
@@ -264,51 +277,61 @@ function FindingsTable({
 	busy,
 	onRepair,
 }: {
-	data: Reconciliation | null;
+	data: Reconciliation;
 	busy: boolean;
 	onRepair: (reportId: string, rowNumber: number) => void;
 }) {
 	return (
 		<>
 			<div className="reconciliation-summary">
-				<span>{data?.reports.length ?? 0} reports loaded</span>
-				<span>{data?.rows.length ?? 0} transaction rows</span>
-				<span>{data?.findings.length ?? 0} reconciliation findings</span>
+				<span>
+					{data.reports.length}{" "}
+					{data.reports.length === 1 ? "report" : "reports"} loaded
+				</span>
+				<span>
+					{data.rows.length} transaction{" "}
+					{data.rows.length === 1 ? "row" : "rows"}
+				</span>
+				<span>
+					{data.findings.length} reconciliation{" "}
+					{data.findings.length === 1 ? "finding" : "findings"}
+				</span>
 			</div>
-			<div className="table-wrap">
-				<table>
-					<thead>
-						<tr>
-							<th>FINDING</th>
-							<th>PROVIDER TRANSACTION</th>
-							<th>EXPECTED</th>
-							<th>REPORTED</th>
-							<th>REPORT EVIDENCE</th>
-						</tr>
-					</thead>
-					<tbody>{renderFindingRows(data, busy, onRepair)}</tbody>
-				</table>
-			</div>
+			{data.findings.length ? (
+				<>
+					<p className="table-scroll-hint">
+						Scroll across to see the report evidence.
+					</p>
+					{/* biome-ignore lint/a11y/noNoninteractiveTabindex: The horizontal scroll region must be keyboard-focusable. */}
+					<section className="table-wrap" tabIndex={0} aria-label="Findings">
+						<table>
+							<thead>
+								<tr>
+									<th>FINDING</th>
+									<th>PROVIDER TRANSACTION</th>
+									<th>EXPECTED</th>
+									<th>REPORTED</th>
+									<th>REPORT EVIDENCE</th>
+								</tr>
+							</thead>
+							<tbody>{renderFindingRows(data, busy, onRepair)}</tbody>
+						</table>
+					</section>
+				</>
+			) : (
+				<p className="table-empty-message">
+					No findings. Import a report to compare provider evidence.
+				</p>
+			)}
 		</>
 	);
 }
 
 function renderFindingRows(
-	data: Reconciliation | null,
+	data: Reconciliation,
 	busy: boolean,
 	onRepair: (reportId: string, rowNumber: number) => void,
 ) {
-	if (!data?.findings.length) {
-		return (
-			<tr>
-				<td className="table-empty" colSpan={5}>
-					{data
-						? "No findings. Import a report to compare provider evidence."
-						: "Loading reconciliation…"}
-				</td>
-			</tr>
-		);
-	}
 	return data.findings.map((finding, index) => (
 		<FindingRow
 			key={`${finding.transactionId}-${finding.classification}-${index}`}

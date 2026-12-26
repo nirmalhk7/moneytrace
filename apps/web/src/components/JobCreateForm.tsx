@@ -93,13 +93,9 @@ export function JobCreateForm({
 		<article className="panel job-panel">
 			<div className="panel-heading">
 				<div>
-					<div className="section-kicker">NEW WORK</div>
 					<h2>Create a payout job</h2>
 					<p>Record completed work and split its funding.</p>
 				</div>
-				<span className="step-badge">
-					01 <span>/ 02</span>
-				</span>
 			</div>
 			<form onSubmit={(event) => void createJob(event)}>
 				<label className="field-label" htmlFor="job-title">

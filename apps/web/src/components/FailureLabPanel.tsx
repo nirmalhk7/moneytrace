@@ -75,12 +75,15 @@ export function FailureLabPanel({ enabled }: { enabled: boolean }) {
 		: undefined;
 
 	return (
-		<section className="panel failure-lab-panel" id="failure-lab">
+		<section
+			className="panel failure-lab-panel"
+			id="failure-lab"
+			tabIndex={-1}
+			aria-labelledby="failure-lab-title"
+		>
 			<div className="failure-lab-copy">
-				<div className="section-kicker">
-					ISOLATED REPLAY · NO COLUMN REQUESTS
-				</div>
-				<h2>Can you break this payout?</h2>
+				<h2 id="failure-lab-title">Can you break this payout?</h2>
+				<p>Isolated replay · No Column requests</p>
 				<p>
 					Trigger a payment failure, inspect the ledger result, then verify the
 					evidence outside this screen.

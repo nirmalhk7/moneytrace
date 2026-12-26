@@ -20,7 +20,6 @@ export function JobsPanel({
 		<article className="panel jobs-panel">
 			<div className="panel-heading">
 				<div>
-					<div className="section-kicker">RECENT WORK</div>
 					<h2>Jobs &amp; approvals</h2>
 					<p>Approve only after the scope and split are correct.</p>
 				</div>

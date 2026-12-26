@@ -18,11 +18,15 @@ export function ActivityPanel({
 		(batch, index) => index < 5 || (bankMode === "column" && batch.canSync),
 	);
 	return (
-		<article className="panel activity-panel" id="activity">
+		<article
+			className="panel activity-panel"
+			id="activity"
+			tabIndex={-1}
+			aria-labelledby="activity-title"
+		>
 			<div className="panel-heading">
 				<div>
-					<div className="section-kicker">AUDIT TRAIL</div>
-					<h2>Recent payout activity</h2>
+					<h2 id="activity-title">Recent payout activity</h2>
 					<p>Every attempt keeps its own status and provider reference.</p>
 				</div>
 				<span className="activity-count">{visibleBatches.length}</span>
