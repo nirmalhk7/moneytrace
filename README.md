@@ -3,8 +3,7 @@
 Money Trace is a local payout-operations console for a small contractor
 marketplace. It records a job’s gross amount, contractor allocations, and
 platform fee; approval creates payable obligations and a balanced journal.
-Operators can submit ACH payouts in replay mode or through a Column sandbox
-account, inspect each attempt, and manually retry returned payouts.
+Operators can model ACH payouts in replay mode, inspect each attempt, and manually retry returned payouts. The public site is a browser-only synthetic walkthrough.
 
 The reconciliation workspace imports Column `bank_account_transaction` JSON
 reports, compares provider transactions with payout attempts and ledger
@@ -32,6 +31,10 @@ Open [http://127.0.0.1:5173](http://127.0.0.1:5173). The API listens on
 port `3001`; it applies database migrations on startup. The included database
 starts with three sample contractors and $10,000 of prefunded cash and
 unallocated customer funds.
+
+The local replay API has no operator authentication and its data is shared by
+all local clients. Keep it on loopback, use synthetic data only, and do not
+expose it or its database to untrusted users.
 
 The default `BANK_MODE=replay` uses no provider credentials. Create a draft job,
 review the contractor split and platform fee, approve it, select the resulting
@@ -119,48 +122,13 @@ the payout provider.
 
 ## Column sandbox
 
-The sandbox mode sends ACH credits through Column. Use a sandbox API key
-(`test_…`), a Column bank account ID, and a counterparty ID for each contractor.
-Set the values in `.env`:
-
-```dotenv
-BANK_MODE=column
-COLUMN_API_KEY=test_your_sandbox_key
-COLUMN_BANK_ACCOUNT_ID=bacc_your_sandbox_account
-COLUMN_SMOKE_COUNTERPARTY_ID=cpty_your_sandbox_counterparty
-```
-
-Restart the server, add each contractor’s `cpty_…` ID in “Contractor
-connections,” then submit a payout. The app stores a per-attempt idempotency key
-before submission. Click “Sync Column” on an eligible batch to read the latest
-ACH transfer state, including completed transfers that may later return. For
-an older completed batch, enter its saved batch ID in the activity panel. Sync
-requires the provider transfer to match the saved account, amount and credit
-direction; contradictory or missing evidence requires manual review. Settled
-transfers close the payable, while returned transfers restore it for manual
-retry. No production keys or real-money mode are configured by this project.
-
-To verify sandbox authentication and ACH create/read access without moving
-funds, set `COLUMN_SMOKE_COUNTERPARTY_ID` to a sandbox counterparty and run
-`pnpm column:sandbox:smoke`. The command refuses keys without the `test_`
-prefix, creates a zero-dollar ACH prenote with a fresh idempotency key, then
-retrieves that transfer by ID. Column must have ACH prenotes enabled for the
-sandbox platform. Sandbox transfers persist in Column; the check does not
-settle or delete its prenote. If Column rejects it with a missing
-`payment_related_info` reason, confirm ACH prenotes are enabled for the sandbox
-platform. Adding that field changes the request into a zero-dollar remittance;
-the smoke check intentionally does not make that substitution. Column documents
-zero-dollar prenotes in its
-[ACH transfer API](https://docs.column.com/api/ach-transfer/create-an-ach-transfer/)
-and sandbox behavior in its [testing guide](https://docs.column.com/guides/sandbox-and-testing).
-
-If a request was sent but its response was lost, the attempt stays “unknown.”
-Choose “Recover same attempt” to submit again with its original
-`Idempotency-Key` and saved request details. Recovery is blocked when those
-details or the first submission time are absent, or when the first possible
-submission is 29 days old. Column may expire keys after 30 days; the shorter
-window leaves a safety margin. Column documents this request key for ACH
-creation in its [idempotency guide](https://docs.column.com/working-with-the-api/idempotency/).
+Column-backed startup and the sandbox smoke command are temporarily disabled.
+The provider integration remains in the source and is covered by mocked tests,
+but this application does not yet provide authenticated operator controls or
+verify that selected entities are safe and isolated. Do not configure provider
+credentials in a public deployment. The hosted API rejects all requests and
+does not initialize a database or provider client. The public UI uses only
+synthetic, browser-local fixtures; it does not verify provider behavior.
 
 ## Tests and checks
 

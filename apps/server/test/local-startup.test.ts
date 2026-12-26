@@ -11,6 +11,11 @@ afterEach(async () => {
 });
 
 describe("local server startup", () => {
+	it("fails closed before opening the server in Column mode", async () => {
+		vi.stubEnv("BANK_MODE", "column");
+		vi.stubEnv("COLUMN_API_KEY", "test_example");
+		await expect(startServer()).rejects.toThrow("Column mode is disabled");
+	});
 	it("starts with the direct migration connection while the runtime connection is unavailable", async () => {
 		vi.stubEnv(
 			"DATABASE_URL",

@@ -1,5 +1,7 @@
 # Money Trace for Column
 
+**Current boundary:** the public deployment serves synthetic browser-only fixtures and rejects all API requests. Column-backed startup and the smoke CLI are disabled pending authenticated operator controls and verified isolated sandbox entities. Descriptions of Column-mode routes below document implementation and mocked tests, not currently enabled operation.
+
 A contractor payout appears settled. The next day a return arrives. The event
 feed also delivers an older submission and retries the settlement and return.
 Money Trace keeps the provider timeline separate from delivery order, reconciles

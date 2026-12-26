@@ -561,6 +561,9 @@ function registerReconciliationRoutes(
 }
 
 export async function startServer(): Promise<FastifyInstance> {
+	if (process.env.BANK_MODE === "column") {
+		throw new Error("Column mode is disabled until authenticated operator controls and isolated sandbox entities are configured.");
+	}
 	const { Pool } = await import("pg");
 	const databaseUrl =
 		process.env.DATABASE_URL ??

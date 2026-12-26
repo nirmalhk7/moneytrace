@@ -1,34 +1,10 @@
-import { register } from "tsx/esm/api";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
-register();
-
-const [{ buildApp }, { createVercelHandler }, { createVercelPool }] =
-	await Promise.all([
-		import("../apps/server/src/app.ts"),
-		import("../apps/server/src/vercel-handler.ts"),
-		import("../apps/server/src/vercel-pool.ts"),
-	]);
-
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) {
-	throw new Error("DATABASE_URL must be configured for the Vercel deployment.");
+// The hosted showcase is a browser-only fixture. Do not initialize a database,
+// read provider credentials, or forward any requests to operator routes here.
+export default function handler(_request: IncomingMessage, response: ServerResponse): void {
+	response.statusCode = 404;
+	response.setHeader("Content-Type", "application/json; charset=utf-8");
+	response.setHeader("Cache-Control", "no-store");
+	response.end(JSON.stringify({ error: "API unavailable in the public demo." }));
 }
-
-const pool = createVercelPool(databaseUrl);
-const directDatabaseUrl = process.env.DATABASE_URL_UNPOOLED ?? databaseUrl;
-const migrationPool =
-	directDatabaseUrl === databaseUrl
-		? pool
-		: createVercelPool(directDatabaseUrl);
-
-const app = buildApp(pool, {
-	bankMode: process.env.BANK_MODE === "column" ? "column" : "replay",
-	columnApiKey: process.env.COLUMN_API_KEY,
-	columnBankAccountId: process.env.COLUMN_BANK_ACCOUNT_ID,
-	columnWebhookSecret: process.env.COLUMN_WEBHOOK_SECRET,
-	columnWebhookEndpointId: process.env.COLUMN_WEBHOOK_ENDPOINT_ID,
-	databaseUrl: directDatabaseUrl,
-	migrationPool,
-});
-
-export default createVercelHandler(app);

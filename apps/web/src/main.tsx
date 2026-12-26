@@ -359,10 +359,11 @@ if (!root) throw new Error("Missing app root.");
 
 createRoot(root).render(
 	<Theme accentColor="blue" grayColor="slate" radius="small" scaling="100%">
-		{new URLSearchParams(window.location.search).get("demo") === "column" ? (
+		{import.meta.env.PROD || new URLSearchParams(window.location.search).get("demo") === "column" ? (
 			<main className="main-content column-evidence-demo">
 				<h1>Money Trace</h1>
-				<ColumnEvidenceReplay />
+				<p>Public demo · synthetic data · no provider connection</p>
+				<ColumnEvidenceReplay fixtureOnly={import.meta.env.PROD} />
 			</main>
 		) : (
 			<App />
