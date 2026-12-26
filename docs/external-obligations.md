@@ -15,3 +15,24 @@ This slice does not create a payable, allocate funds, authorize a payout, or
 establish that money has arrived. Funding and payout evidence, source corrections,
 case resolution, and export need a separate implementation. An imported row
 remains unresolved.
+
+## Exception desk
+
+Open a case to link an imported settlement report by report ID and row number.
+The link preserves a snapshot of that row, including its account, transfer ID,
+type and signed amount. The case displays an account conflict when the report
+row names a different account. Download the JSON case file to inspect its source
+row and recorded dispositions. A disposition is either wait or escalate and
+does not clear the case or change an obligation, attempt or journal.
+
+Links are operator-supplied associations, not proof of a funding allocation.
+All cases remain unresolved, including when the report account matches. The
+existing ledger has aggregate bank cash and no bank-account dimension on its
+journal lines. Establishing payout eligibility requires a transactional
+account-scoped funding, reservation, attempt and journal design across every
+payout entry point. Global ledger balances cannot establish it.
+
+The public demo reuses the existing synthetic $90 settlement and late-return
+case. Its funding attribution and replacement payout are unknown. It makes no
+API calls and does not authorize a payout. See
+[the Column walkthrough](column-demo.md) for the replay and verification.

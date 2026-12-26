@@ -53,7 +53,7 @@ export function ExternalObligations() {
 	}
 	return (
 		<section className="panel" aria-labelledby="external-obligations-title">
-			<h2 id="external-obligations-title">External obligations</h2>
+			<h2 id="external-obligations-title">Payout exception desk</h2>
 			<p>
 				Imported synthetic obligations awaiting funding and payout evidence.
 			</p>
@@ -109,7 +109,9 @@ export function ExternalObligations() {
 									<td>{item.beneficiaryReference}</td>
 									<td>{item.bankAccountId}</td>
 									<td>{formatUsd(item.amountMinor)}</td>
-									<td>Awaiting evidence</td>
+									<td>
+										<CaseActions item={item} />
+									</td>
 								</tr>
 							))}
 						</tbody>
@@ -117,5 +119,150 @@ export function ExternalObligations() {
 				</div>
 			)}
 		</section>
+	);
+}
+
+function CaseActions({ item }: { item: ExternalObligation }) {
+	const [error, setError] = useState("");
+	const [message, setMessage] = useState("");
+	const [evidence, setEvidence] = useState<
+		Array<{
+			reportId: string;
+			rowNumber: number;
+			bankAccountId: string;
+			transferId: string | null;
+			amountMinor: string;
+			accountMatches: boolean;
+		}>
+	>([]);
+	async function loadCase() {
+		const query = new URLSearchParams({
+			source: item.source,
+			externalId: item.externalId,
+		});
+		const result = await request<{ evidence: typeof evidence }>(
+			`/api/exception-cases/export?${query}`,
+		);
+		setEvidence(result.evidence);
+	}
+	async function submit(
+		event: FormEvent<HTMLFormElement>,
+		kind: "evidence" | "dispositions",
+	) {
+		event.preventDefault();
+		const form = event.currentTarget;
+		const data = new FormData(form);
+		const body =
+			kind === "evidence"
+				? {
+						reportId: data.get("reportId"),
+						rowNumber: Number(data.get("rowNumber")),
+					}
+				: { decision: data.get("decision"), note: data.get("note") };
+		setError("");
+		setMessage("");
+		try {
+			await request(`/api/exception-cases/${kind}`, {
+				method: "POST",
+				body: JSON.stringify({
+					source: item.source,
+					externalId: item.externalId,
+					...body,
+				}),
+			});
+			setMessage(
+				kind === "evidence"
+					? "Evidence link recorded."
+					: "Disposition recorded.",
+			);
+			form.reset();
+			await loadCase();
+		} catch (cause) {
+			setError(
+				cause instanceof Error ? cause.message : "Could not update case.",
+			);
+		}
+	}
+	async function exportCase() {
+		try {
+			const query = new URLSearchParams({
+				source: item.source,
+				externalId: item.externalId,
+			});
+			const evidence = await request<unknown>(
+				`/api/exception-cases/export?${query}`,
+			);
+			const url = URL.createObjectURL(
+				new Blob([JSON.stringify(evidence, null, 2)], {
+					type: "application/json",
+				}),
+			);
+			const link = document.createElement("a");
+			link.href = url;
+			link.download = "moneytrace-exception-case.json";
+			link.click();
+			setTimeout(() => URL.revokeObjectURL(url), 1000);
+		} catch (cause) {
+			setError(
+				cause instanceof Error ? cause.message : "Could not export case.",
+			);
+		}
+	}
+	return (
+		<details
+			onToggle={(event) => {
+				if (event.currentTarget.open)
+					void loadCase().catch(() => setError("Could not load case."));
+			}}
+		>
+			<summary>Unresolved · inspect</summary>
+			<p>
+				Funding and ledger account scope are unverified. No payout is
+				authorized.
+			</p>
+			{evidence.map((row) => (
+				<p key={JSON.stringify([row.reportId, row.rowNumber])}>
+					{row.reportId} row {row.rowNumber} ·{" "}
+					{row.transferId ?? "No transfer ID"} · {formatUsd(row.amountMinor)} ·{" "}
+					{row.bankAccountId} ·{" "}
+					{row.accountMatches ? "Account matches" : "Account conflict"}
+				</p>
+			))}
+			<form onSubmit={(event) => void submit(event, "evidence")}>
+				<label>
+					Report ID <input name="reportId" required maxLength={160} />
+				</label>
+				<label>
+					Report row <input name="rowNumber" type="number" min="1" required />
+				</label>
+				<button type="submit" className="button outline small">
+					Link evidence
+				</button>
+			</form>
+			<form onSubmit={(event) => void submit(event, "dispositions")}>
+				<label>
+					Disposition{" "}
+					<select name="decision">
+						<option value="wait">Wait for evidence</option>
+						<option value="escalate">Escalate</option>
+					</select>
+				</label>
+				<label>
+					Note <input name="note" required maxLength={500} />
+				</label>
+				<button type="submit" className="button outline small">
+					Record disposition
+				</button>
+			</form>
+			<button
+				type="button"
+				className="button outline small"
+				onClick={() => void exportCase()}
+			>
+				Export case JSON
+			</button>
+			{message && <output>{message}</output>}
+			{error && <p role="alert">{error}</p>}
+		</details>
 	);
 }

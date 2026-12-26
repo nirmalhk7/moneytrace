@@ -22,7 +22,15 @@ export function PublicDemo() {
 			<SyntheticBatchDemo />
 			<SyntheticRepairLab />
 			<SyntheticPreflight />
-			<ColumnEvidenceReplay fixtureOnly />
+			<section aria-labelledby="desk-demo-title">
+				<h2 id="desk-demo-title">Synthetic exception desk</h2>
+				<p>
+					The following case replays a $90 settlement and late return. Funding
+					attribution and a replacement payout are unknown in this fixture. No
+					payout is authorized.
+				</p>
+				<ColumnEvidenceReplay fixtureOnly />
+			</section>
 			<SyntheticFailureLab />
 			<TargetedReturnDemo />
 			<HeldAchDemo />
