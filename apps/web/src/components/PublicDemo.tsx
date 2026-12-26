@@ -4,6 +4,7 @@ import { ColumnEvidenceReplay } from "./ColumnEvidenceReplay";
 import { FixtureJobConsole } from "./FixtureJobConsole";
 import { HeldAchDemo } from "./HeldAchDemo";
 import { InboundAchDemo } from "./InboundAchDemo";
+import { SyntheticBatchDemo } from "./SyntheticBatchDemo";
 import { SyntheticFailureLab } from "./SyntheticFailureLab";
 import { SyntheticPayoutJourney } from "./SyntheticPayoutJourney";
 import { SyntheticPreflight } from "./SyntheticPreflight";
@@ -18,6 +19,7 @@ export function PublicDemo() {
 			<p>Public demo · synthetic data · no provider connection</p>
 			<SyntheticPayoutJourney />
 			<FixtureJobConsole />
+			<SyntheticBatchDemo />
 			<SyntheticRepairLab />
 			<SyntheticPreflight />
 			<ColumnEvidenceReplay fixtureOnly />

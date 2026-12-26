@@ -88,8 +88,9 @@ draft; there is no multi-job list or older-job pagination.
 **PR #4:** Same, with submission identity and quarantine checks
 
 **Public:** One selected synthetic payable can be settled or returned after a
-fixture mapping. Multi-selection and batching are missing. Public
-provider-backed submission is intentionally unavailable.
+fixture mapping. An independent in-memory batch selects multiple fictional
+payables, models each settlement or immediate return, and reconciles its
+journal and fixture report. Public provider-backed submission is unavailable.
 
 ### 05. Settlement and return
 
