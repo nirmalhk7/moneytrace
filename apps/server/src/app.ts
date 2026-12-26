@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
 
+import { registerExternalObligationRoutes } from "./cases/routes";
 import { registerActivityRoutes } from "./column-events/activity-routes";
 import { registerColumnWebhook } from "./column-events/routes";
 import { migrate } from "./database/migrate";
@@ -98,6 +99,7 @@ export function buildApp(pool: Pool, config: AppConfig): FastifyInstance {
 		void reply.status(status).send({ error: message });
 	});
 
+	registerExternalObligationRoutes(app, pool);
 	registerColumnWebhook(app, pool, config);
 	registerActivityRoutes(app, pool, config);
 	registerReadRoutes(app, pool, config);

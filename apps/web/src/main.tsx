@@ -12,6 +12,7 @@ import { ColumnBackfillPanel } from "./components/ColumnBackfillPanel";
 import { ColumnEvidenceLookup } from "./components/ColumnEvidenceLookup";
 import { ColumnEvidenceReplay } from "./components/ColumnEvidenceReplay";
 import { ContractorMappings } from "./components/ContractorMappings";
+import { ExternalObligations } from "./components/ExternalObligations";
 import { FailureLabPanel } from "./components/FailureLabPanel";
 import { JobCreateForm } from "./components/JobCreateForm";
 import { JobsPanel } from "./components/JobsPanel";
@@ -360,6 +361,7 @@ function App() {
 						/>
 					</section>
 
+					<ExternalObligations />
 					<FailureLabPanel enabled={overview.bankMode === "replay"} />
 					<ReconciliationPanel />
 					<BucketReportAudit />
