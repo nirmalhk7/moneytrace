@@ -154,6 +154,45 @@ describe("external obligation import", () => {
 			transferId: "acht-synthetic",
 		});
 		expect(result.dispositions[0].decision).toBe("escalate");
+		await app.inject({
+			method: "POST",
+			url: "/api/reconciliation/reports",
+			payload: {
+				reportId: "matching-account",
+				rows: [
+					{
+						effective_at: "2026-01-02T00:00:00Z",
+						bank_account_id: "bacc-expected",
+						transaction_id: "acht-matching",
+						transaction_type: "ach.outgoing_transfer.settled",
+						currency: "USD",
+						available_amount: "-30000",
+					},
+				],
+			},
+		});
+		await app.inject({
+			method: "POST",
+			url: "/api/exception-cases/evidence",
+			payload: {
+				...link,
+				reportId: "matching-account",
+			},
+		});
+		const matched = (
+			await app.inject({
+				method: "GET",
+				url: "/api/exception-cases/export?source=synthetic&externalId=case-2",
+			})
+		).json();
+		expect(
+			matched.evidence.some(
+				(row: { accountMatches: boolean }) => row.accountMatches,
+			),
+		).toBe(true);
+		expect(matched.status).toBe("unresolved");
+		expect(matched.payoutAuthorized).toBe(false);
+
 		expect(
 			Number(
 				(await pool.query("SELECT count(*) AS count FROM payout_attempts"))
