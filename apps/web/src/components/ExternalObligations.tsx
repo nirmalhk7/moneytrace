@@ -208,11 +208,11 @@ function useCaseActions(item: ExternalObligation) {
 			);
 		}
 	}
-	return { error, message, evidence, loadCase, submit, exportCase };
+	return { error, setError, message, evidence, loadCase, submit, exportCase };
 }
 
 function CaseActions({ item }: { item: ExternalObligation }) {
-	const { error, message, evidence, loadCase, submit, exportCase } =
+	const { error, setError, message, evidence, loadCase, submit, exportCase } =
 		useCaseActions(item);
 	return (
 		<details
