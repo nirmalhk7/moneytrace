@@ -6,10 +6,10 @@ import { z } from "zod";
 import { registerActivityRoutes } from "./column-events/activity-routes";
 import { registerColumnWebhook } from "./column-events/routes";
 import { migrate } from "./database/migrate";
-import { createFundingReserveLab } from "./incidents/funding-reserve";
-import { createIncidentRun, getIncidentRun } from "./incidents/runs";
+import { registerIncidentRoutes } from "./incidents/routes";
 import { approveJob, createDraftJob } from "./jobs/store";
 import { requireOperatorToken } from "./operator-auth";
+import { parseBody } from "./parse-body";
 import { createPayoutBatch, resolvePayoutAttempt } from "./payouts/store";
 import {
 	retryUnknownPayoutAttempt,
@@ -86,14 +86,6 @@ const ledgerRepairSchema = z.object({
 	rowNumber: z.number().int().positive(),
 });
 
-function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
-	const parsed = schema.safeParse(body);
-	if (!parsed.success) {
-		throw new Error(parsed.error.issues[0]?.message ?? "Request is invalid.");
-	}
-	return parsed.data;
-}
-
 export function buildApp(pool: Pool, config: AppConfig): FastifyInstance {
 	const app = Fastify({ logger: process.env.NODE_ENV !== "test" });
 	if (config.operatorToken !== undefined)
@@ -121,63 +113,6 @@ export function buildApp(pool: Pool, config: AppConfig): FastifyInstance {
 		app.addHook("onClose", async () => config.migrationPool?.end());
 	}
 	return app;
-}
-
-function registerIncidentRoutes(
-	app: FastifyInstance,
-	pool: Pool,
-	config: AppConfig,
-): void {
-	app.post("/api/incidents/funding-reserve", async (_request, reply) => {
-		if (config.bankMode !== "replay" || !config.databaseUrl) {
-			throw new Error(
-				"Funding lab requires replay mode and a configured database URL.",
-			);
-		}
-		return reply
-			.status(201)
-			.send(await createFundingReserveLab(pool, config.databaseUrl));
-	});
-	app.get<{ Params: { runId: string } }>(
-		"/api/incidents/funding-reserve/:runId",
-		async (request) => {
-			if (!z.string().uuid().safeParse(request.params.runId).success)
-				throw new Error("Funding run ID must be a UUID.");
-			const result = await pool.query<{ evidence: unknown }>(
-				"SELECT evidence FROM funding_lab_runs WHERE id=$1",
-				[request.params.runId],
-			);
-			if (!result.rows[0]) throw new Error("Funding run not found.");
-			return result.rows[0].evidence;
-		},
-	);
-	app.post("/api/incidents/runs", async (request, reply) => {
-		if (!config.databaseUrl) {
-			throw new Error("Incident replay requires a configured database URL.");
-		}
-		const body = parseBody(
-			z.object({
-				scenario: z.enum(["lost_response", "missing_ledger", "late_return"]),
-			}),
-			request.body,
-		);
-		const result = await createIncidentRun(
-			pool,
-			config.databaseUrl,
-			body.scenario,
-		);
-		return reply.status(201).send(result);
-	});
-
-	app.get<{ Params: { runId: string } }>(
-		"/api/incidents/runs/:runId",
-		async (request) => {
-			if (!z.string().uuid().safeParse(request.params.runId).success) {
-				throw new Error("Incident run ID must be a UUID.");
-			}
-			return getIncidentRun(pool, request.params.runId);
-		},
-	);
 }
 
 function registerReadRoutes(

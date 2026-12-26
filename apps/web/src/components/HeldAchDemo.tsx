@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ActionControls } from "./ActionControls";
 
 type HoldState = "available" | "held" | "initiated" | "canceled";
 
@@ -20,39 +21,16 @@ export function HeldAchDemo() {
 					State: {state} · Available: {available} · Holding: {holding}
 				</output>
 			</p>
-			<div className="column-evidence-controls">
-				<button
-					type="button"
-					className="button outline small"
-					disabled={state !== "available"}
-					onClick={() => setState("held")}
-				>
-					Create synthetic hold
-				</button>
-				<button
-					type="button"
-					className="button outline small"
-					disabled={state !== "held"}
-					onClick={() => setState("initiated")}
-				>
-					Clear synthetic hold
-				</button>
-				<button
-					type="button"
-					className="button outline small"
-					disabled={state !== "held"}
-					onClick={() => setState("canceled")}
-				>
-					Cancel synthetic hold
-				</button>
-				<button
-					type="button"
-					className="button outline small"
-					onClick={() => setState("available")}
-				>
-					Reset held ACH
-				</button>
-			</div>
+			<ActionControls
+				state={state}
+				setState={setState}
+				actions={[
+					["Create synthetic hold", "available", "held"],
+					["Clear synthetic hold", "held", "initiated"],
+					["Cancel synthetic hold", "held", "canceled"],
+					["Reset held ACH", null, "available"],
+				]}
+			/>
 			<p>
 				Clearing begins initiation; this model does not claim settlement.
 				Incoming external ACH debits may still draw held funds.{" "}

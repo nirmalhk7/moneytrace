@@ -57,60 +57,9 @@ async function syncAttempt(
 	options: SyncPayoutOptions,
 ): Promise<"settled" | "returned" | "pending"> {
 	if (!attempt.provider_transfer_id) return "pending";
-	if (attempt.provider_mode !== "column") {
-		throw new Error(
-			"Payout provider mode does not match; inspect the original attempt manually.",
-		);
-	}
-	const fingerprint = createHash("sha256").update(options.apiKey).digest("hex");
-	if (
-		!attempt.provider_key_fingerprint ||
-		attempt.provider_key_fingerprint !== fingerprint ||
-		attempt.provider_request?.bankAccountId !== options.bankAccountId
-	) {
-		throw new Error(
-			"Sandbox credential or account does not match the original attempt; review manually.",
-		);
-	}
-	const transfer = await getAchTransfer(
-		options.apiKey,
-		attempt.provider_transfer_id,
-		options.fetcher,
-	);
-	if (transfer.id !== attempt.provider_transfer_id)
-		throw new Error("Column transfer lookup returned a different transfer ID.");
-	const expected = attempt.provider_request;
-	if (!expected)
-		throw new Error(
-			"Column transfer evidence does not match the saved payout request; review manually.",
-		);
-	const sameAccount = transfer.bankAccountId === expected.bankAccountId;
-	const sameAmount =
-		transfer.amount !== undefined &&
-		String(transfer.amount) === expected.amount;
-	if (
-		!sameAccount ||
-		!sameAmount ||
-		transfer.direction !== "credit" ||
-		transfer.currencyCode !== "USD"
-	) {
-		throw new Error(
-			"Column transfer evidence does not match the saved payout request; review manually.",
-		);
-	}
-	if (transfer.returnEvidenceConflicting)
-		throw new Error("Conflicting Column return codes require manual review.");
-	const status = transfer.status.toLowerCase();
-	if (
-		[
-			"noc",
-			"return_dishonored",
-			"return_dishonored_funds_unlocked",
-			"return_contested",
-		].includes(status)
-	) {
-		throw new Error("Column return or correction requires manual review.");
-	}
+	const { fingerprint, expected, transfer, status } =
+		await readValidatedTransfer(attempt, options, attempt.provider_transfer_id);
+
 	const client = await pool.connect();
 	try {
 		await client.query("BEGIN");
@@ -159,24 +108,18 @@ async function syncAttempt(
 			);
 		let outcome: "settled" | "returned" | "pending" = "pending";
 		if (status === "settled" || status === "completed") {
-			await resolvePayoutAttemptInTransaction(
-				client,
-				attempt.id,
-				"settled",
-				undefined,
-				true,
-				"column",
-			);
+			await resolvePayoutAttemptInTransaction(client, attempt.id, "settled", {
+				providerMode: "column",
+			});
 			outcome = "settled";
 		} else if (status === "returned" || status === "canceled") {
-			await resolvePayoutAttemptInTransaction(
-				client,
-				attempt.id,
-				"returned",
-				transfer.returnCode ?? (status === "canceled" ? "CANCELED" : undefined),
-				status !== "canceled",
-				"column",
-			);
+			await resolvePayoutAttemptInTransaction(client, attempt.id, "returned", {
+				returnCode:
+					transfer.returnCode ??
+					(status === "canceled" ? "CANCELED" : undefined),
+				allowLateReturn: status !== "canceled",
+				providerMode: "column",
+			});
 			outcome = "returned";
 		}
 		await client.query(
@@ -193,4 +136,66 @@ async function syncAttempt(
 	} finally {
 		client.release();
 	}
+}
+
+async function readValidatedTransfer(
+	attempt: Attempt,
+	options: SyncPayoutOptions,
+	transferId: string,
+) {
+	if (attempt.provider_mode !== "column") {
+		throw new Error(
+			"Payout provider mode does not match; inspect the original attempt manually.",
+		);
+	}
+	const fingerprint = createHash("sha256").update(options.apiKey).digest("hex");
+	if (
+		!attempt.provider_key_fingerprint ||
+		attempt.provider_key_fingerprint !== fingerprint ||
+		attempt.provider_request?.bankAccountId !== options.bankAccountId
+	) {
+		throw new Error(
+			"Sandbox credential or account does not match the original attempt; review manually.",
+		);
+	}
+	const transfer = await getAchTransfer(
+		options.apiKey,
+		transferId,
+		options.fetcher,
+	);
+	if (transfer.id !== transferId)
+		throw new Error("Column transfer lookup returned a different transfer ID.");
+	const expected = attempt.provider_request;
+	if (!expected)
+		throw new Error(
+			"Column transfer evidence does not match the saved payout request; review manually.",
+		);
+	const sameAccount = transfer.bankAccountId === expected.bankAccountId;
+	const sameAmount =
+		transfer.amount !== undefined &&
+		String(transfer.amount) === expected.amount;
+	if (
+		!sameAccount ||
+		!sameAmount ||
+		transfer.direction !== "credit" ||
+		transfer.currencyCode !== "USD"
+	) {
+		throw new Error(
+			"Column transfer evidence does not match the saved payout request; review manually.",
+		);
+	}
+	if (transfer.returnEvidenceConflicting)
+		throw new Error("Conflicting Column return codes require manual review.");
+	const status = transfer.status.toLowerCase();
+	if (
+		[
+			"noc",
+			"return_dishonored",
+			"return_dishonored_funds_unlocked",
+			"return_contested",
+		].includes(status)
+	) {
+		throw new Error("Column return or correction requires manual review.");
+	}
+	return { fingerprint, expected, transfer, status };
 }

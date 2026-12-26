@@ -128,20 +128,7 @@ export async function advanceColumnBackfill(
 		if (!response.ok)
 			throw new Error(`Column event backfill failed (${response.status}).`);
 		const page = pageSchema.parse(await response.json());
-		const ids = new Set<string>();
-		for (const event of page.events) {
-			if (
-				event.data.id !== run.transfer_id ||
-				Date.parse(event.created_at) < run.created_from.getTime() ||
-				Date.parse(event.created_at) > run.created_to.getTime() ||
-				ids.has(event.id)
-			)
-				throw new Error("Column returned inconsistent backfill evidence.");
-			ids.add(event.id);
-		}
-		const next = page.events.at(-1)?.id;
-		if (page.has_more && (!next || next === run.cursor))
-			throw new Error("Column backfill cursor did not advance.");
+		const next = validateBackfillPage(run, page);
 		for (const event of page.events) {
 			const result = await ingestColumnEvent(
 				pool,
@@ -152,34 +139,7 @@ export async function advanceColumnBackfill(
 			if (result.conflict)
 				throw new Error("Conflicting event copies require manual review.");
 		}
-		const client = await pool.connect();
-		try {
-			await client.query("BEGIN");
-			const active = await client.query(
-				"SELECT id FROM column_backfill_runs WHERE id=$1 AND lease_id=$2 AND lease_until > now() FOR UPDATE",
-				[id, lease],
-			);
-			if (!active.rowCount)
-				throw new Error("Backfill lease expired; retry this page.");
-			if (page.has_more && next) {
-				const cursor = await client.query(
-					"INSERT INTO column_backfill_cursors (run_id, cursor) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-					[id, next],
-				);
-				if (!cursor.rowCount)
-					throw new Error("Column backfill cursor repeated; review manually.");
-			}
-			await client.query(
-				"UPDATE column_backfill_runs SET cursor=$3, complete=$4, pages=pages+1, event_count=event_count+$5, lease_id=NULL, lease_until=NULL WHERE id=$1 AND lease_id=$2",
-				[id, lease, next ?? run.cursor, !page.has_more, page.events.length],
-			);
-			await client.query("COMMIT");
-		} catch (error) {
-			await client.query("ROLLBACK");
-			throw error;
-		} finally {
-			client.release();
-		}
+		await saveBackfillPage(pool, { id, lease, run, page, next });
 		return {
 			complete: !page.has_more,
 			pages: run.pages + 1,
@@ -191,5 +151,67 @@ export async function advanceColumnBackfill(
 			[id, lease],
 		);
 		throw error;
+	}
+}
+
+function validateBackfillPage(
+	run: Run,
+	page: z.infer<typeof pageSchema>,
+): string | undefined {
+	const ids = new Set<string>();
+	for (const event of page.events) {
+		if (
+			event.data.id !== run.transfer_id ||
+			Date.parse(event.created_at) < run.created_from.getTime() ||
+			Date.parse(event.created_at) > run.created_to.getTime() ||
+			ids.has(event.id)
+		)
+			throw new Error("Column returned inconsistent backfill evidence.");
+		ids.add(event.id);
+	}
+	const next = page.events.at(-1)?.id;
+	if (page.has_more && (!next || next === run.cursor))
+		throw new Error("Column backfill cursor did not advance.");
+	return next;
+}
+
+async function saveBackfillPage(
+	pool: Pool,
+	progress: {
+		id: string;
+		lease: string;
+		run: Run;
+		page: z.infer<typeof pageSchema>;
+		next: string | undefined;
+	},
+): Promise<void> {
+	const { id, lease, run, page, next } = progress;
+	const client = await pool.connect();
+	try {
+		await client.query("BEGIN");
+		const active = await client.query(
+			"SELECT id FROM column_backfill_runs WHERE id=$1 AND lease_id=$2 AND lease_until > now() FOR UPDATE",
+			[id, lease],
+		);
+		if (!active.rowCount)
+			throw new Error("Backfill lease expired; retry this page.");
+		if (page.has_more && next) {
+			const cursor = await client.query(
+				"INSERT INTO column_backfill_cursors (run_id, cursor) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+				[id, next],
+			);
+			if (!cursor.rowCount)
+				throw new Error("Column backfill cursor repeated; review manually.");
+		}
+		await client.query(
+			"UPDATE column_backfill_runs SET cursor=$3, complete=$4, pages=pages+1, event_count=event_count+$5, lease_id=NULL, lease_until=NULL WHERE id=$1 AND lease_id=$2",
+			[id, lease, next ?? run.cursor, !page.has_more, page.events.length],
+		);
+		await client.query("COMMIT");
+	} catch (error) {
+		await client.query("ROLLBACK");
+		throw error;
+	} finally {
+		client.release();
 	}
 }

@@ -6,6 +6,11 @@ import {
 	resolvePayoutAttemptInTransaction,
 } from "../payouts/store";
 import { assertSandboxKey } from "../providers/column";
+import {
+	hasConflictingReturn,
+	matchesPayoutEvidence,
+	returnCodes,
+} from "./event-evidence";
 
 export const eventSchema = z
 	.object({
@@ -237,10 +242,13 @@ async function applyEvent(
 	fingerprint: string,
 ): Promise<Outcome> {
 	const prefix = "ach.outgoing_transfer.";
-	if (!event.type.startsWith(prefix))
-		return { disposition: "review", reason: "Unsupported event type." };
-	if (!transferId)
-		return { disposition: "review", reason: "Missing transfer ID." };
+	if (!event.type.startsWith(prefix) || !transferId)
+		return {
+			disposition: "review",
+			reason: !event.type.startsWith(prefix)
+				? "Unsupported event type."
+				: "Missing transfer ID.",
+		};
 	const disputed = await client.query(
 		`SELECT 1 FROM column_event_inbox WHERE transfer_id=$1 AND disputed=true
 	 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1
@@ -280,21 +288,38 @@ async function applyEvent(
 		attempt.obligation_id,
 	]);
 	const data = event.data;
-	if (
-		data.bank_account_id !== attempt.provider_request.bankAccountId ||
-		typeof data.amount !== "number" ||
-		!Number.isSafeInteger(data.amount) ||
-		String(data.amount) !== attempt.provider_request.amount ||
-		typeof data.type !== "string" ||
-		data.type.toLowerCase() !== "credit" ||
-		data.currency_code !== "USD"
-	) {
+	if (!matchesPayoutEvidence(data, attempt.provider_request)) {
 		return {
 			disposition: "review",
 			reason: "Transfer evidence differs from the stored payout request.",
 		};
 	}
-	const action = event.type.slice(prefix.length);
+	return applyValidatedEvent(client, event, transferId, attempt);
+}
+
+async function applyValidatedEvent(
+	client: PoolClient,
+	event: Event,
+	transferId: string,
+	attempt: { id: string; status: string; return_code: string | null },
+): Promise<Outcome> {
+	const data = event.data;
+	const action = event.type.slice("ach.outgoing_transfer.".length);
+	const classified = classifyAction(action);
+	if (classified) return classified;
+	const chronology = await reviewChronology(
+		client,
+		event,
+		transferId,
+		attempt.status,
+		action,
+	);
+	if (chronology) return chronology;
+	const stateReview = reviewPayoutState(attempt.status, action);
+	if (stateReview) return stateReview;
+	return applyResolution(client, data, attempt, action);
+}
+function classifyAction(action: string): Outcome | null {
 	if (
 		[
 			"initiated",
@@ -319,10 +344,17 @@ async function applyEvent(
 		};
 	if (!["settled", "completed", "returned", "canceled"].includes(action))
 		return { disposition: "review", reason: "Unsupported ACH state." };
-	if (
-		attempt.status === "returned" &&
-		["settled", "completed"].includes(action)
-	) {
+	return null;
+}
+
+async function reviewChronology(
+	client: PoolClient,
+	event: Event,
+	transferId: string,
+	status: string,
+	action: string,
+): Promise<Outcome | null> {
+	if (status === "returned" && ["settled", "completed"].includes(action)) {
 		const returned = await client.query<{ latest: Date | null }>(
 			"SELECT max(created_at) AS latest FROM column_event_inbox WHERE transfer_id=$1 AND event_type='ach.outgoing_transfer.returned' AND disposition='applied'",
 			[transferId],
@@ -338,17 +370,7 @@ async function applyEvent(
 					reason: "Settlement timing contradicts the recorded return.",
 				};
 	}
-	if (!["submitted", "settled", "returned"].includes(attempt.status))
-		return {
-			disposition: "review",
-			reason: "Payout is not in a resolvable state.",
-		};
-	if (action === "returned" && attempt.status === "submitted")
-		return {
-			disposition: "review",
-			reason: "Awaiting earlier settlement evidence.",
-		};
-	if (action === "returned" && attempt.status === "settled") {
+	if (action === "returned" && status === "settled") {
 		const settled = await client.query<{ latest: Date | null }>(
 			"SELECT max(created_at) AS latest FROM column_event_inbox WHERE transfer_id=$1 AND event_type IN ('ach.outgoing_transfer.settled','ach.outgoing_transfer.completed') AND disposition='applied'",
 			[transferId],
@@ -360,37 +382,41 @@ async function applyEvent(
 				reason: "Return timing does not follow settlement evidence.",
 			};
 	}
-	if (action === "canceled" && attempt.status !== "submitted")
+	return null;
+}
+
+function reviewPayoutState(status: string, action: string): Outcome | null {
+	if (!["submitted", "settled", "returned"].includes(status))
+		return {
+			disposition: "review",
+			reason: "Payout is not in a resolvable state.",
+		};
+	if (action === "returned" && status === "submitted")
+		return {
+			disposition: "review",
+			reason: "Awaiting earlier settlement evidence.",
+		};
+	if (action === "canceled" && status !== "submitted")
 		return {
 			disposition: "review",
 			reason: "Cancellation after settlement is contradictory.",
 		};
-	const details = Array.isArray(data.return_details) ? data.return_details : [];
-	const codes = [
-		...new Set(
-			details.flatMap((item: unknown) =>
-				typeof item === "object" &&
-				item !== null &&
-				"return_code" in item &&
-				typeof item.return_code === "string" &&
-				item.return_code
-					? [item.return_code]
-					: [],
-			),
-		),
-	];
+	return null;
+}
+
+async function applyResolution(
+	client: PoolClient,
+	data: Event["data"],
+	attempt: { id: string; status: string; return_code: string | null },
+	action: string,
+): Promise<Outcome> {
+	const codes = returnCodes(data);
 	if (codes.length > 1)
 		return { disposition: "review", reason: "Conflicting return codes." };
 	const result =
 		action === "settled" || action === "completed" ? "settled" : "returned";
 	const code = action === "canceled" ? "CANCELED" : codes[0];
-	if (
-		action === "returned" &&
-		attempt.status === "returned" &&
-		attempt.return_code &&
-		code &&
-		attempt.return_code !== code
-	) {
+	if (hasConflictingReturn(action, attempt.status, attempt.return_code, code)) {
 		return {
 			disposition: "review",
 			reason: "Return code differs from the recorded return.",
@@ -400,9 +426,11 @@ async function applyEvent(
 		client,
 		attempt.id,
 		result,
-		code,
-		action !== "canceled",
-		"column",
+		{
+			returnCode: code,
+			allowLateReturn: action !== "canceled",
+			providerMode: "column",
+		},
 	);
 	await client.query(
 		`UPDATE payout_attempts SET provider_status = CASE WHEN provider_status = 'completed' AND $2 = 'settled' THEN provider_status ELSE $2 END,

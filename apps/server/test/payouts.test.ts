@@ -501,14 +501,10 @@ describe("payout batch creation", () => {
 			bankAccountId: "bacc_demo",
 			fetcher,
 		});
-		await resolvePayoutAttempt(
-			pool,
-			attemptId,
-			"returned",
-			"R06",
-			true,
-			"column",
-		);
+		await resolvePayoutAttempt(pool, attemptId, "returned", {
+			returnCode: "R06",
+			providerMode: "column",
+		});
 		const state = await pool.query<{
 			status: string;
 			return_code: string;
@@ -631,8 +627,12 @@ describe("payout batch creation", () => {
 		});
 		const attemptId = batch.attempts[0]?.id ?? "missing-attempt";
 
-		await resolvePayoutAttempt(pool, attemptId, "returned", "R29");
-		await resolvePayoutAttempt(pool, attemptId, "returned", "R29");
+		await resolvePayoutAttempt(pool, attemptId, "returned", {
+			returnCode: "R29",
+		});
+		await resolvePayoutAttempt(pool, attemptId, "returned", {
+			returnCode: "R29",
+		});
 
 		const result = await pool.query<{
 			attempt_status: string;
@@ -677,7 +677,10 @@ describe("payout batch creation", () => {
 		});
 		const attemptId = batch.attempts[0]?.id ?? "";
 		await expect(
-			resolvePayoutAttempt(pool, attemptId, "returned", "CANCELED", false),
+			resolvePayoutAttempt(pool, attemptId, "returned", {
+				returnCode: "CANCELED",
+				allowLateReturn: false,
+			}),
 		).rejects.toThrow("cancellation after settlement");
 		const state = await pool.query<{ status: string; journals: string }>(
 			`SELECT status, (SELECT count(*)::text FROM ledger_journals WHERE source_type = 'payout_returned' AND source_id = $1::text) AS journals FROM payout_attempts WHERE id = $1::uuid`,
@@ -703,14 +706,9 @@ describe("payout batch creation", () => {
 					Response.json({ id: `replay_${attemptId}`, status: "initiated" }),
 				),
 		});
-		await resolvePayoutAttempt(
-			pool,
-			attemptId,
-			"settled",
-			undefined,
-			true,
-			"column",
-		);
+		await resolvePayoutAttempt(pool, attemptId, "settled", {
+			providerMode: "column",
+		});
 		for (let index = 0; index < 10; index += 1) {
 			await createPayoutBatch(pool, [await createDueObligation(100n)]);
 		}

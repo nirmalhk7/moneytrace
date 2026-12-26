@@ -43,12 +43,9 @@ export async function replayColumnReturn(
 				if (event.type === settledEvent) {
 					await resolvePayoutAttempt(pool, attemptId, "settled");
 				} else if (event.type === returnedEvent) {
-					await resolvePayoutAttempt(
-						pool,
-						attemptId,
-						"returned",
-						event.returnCodes[0],
-					);
+					await resolvePayoutAttempt(pool, attemptId, "returned", {
+						returnCode: event.returnCodes[0],
+					});
 				} else {
 					throw new Error("Unexpected newer provider observation in replay.");
 				}

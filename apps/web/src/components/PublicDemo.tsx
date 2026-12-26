@@ -1,6 +1,11 @@
 import { useState } from "react";
+import { AccountReportDemo } from "./AccountReportDemo";
+import { BookHoldDemo } from "./BookHoldDemo";
 import { ColumnEvidenceReplay } from "./ColumnEvidenceReplay";
 import { HeldAchDemo } from "./HeldAchDemo";
+import { InboundAchDemo } from "./InboundAchDemo";
+import { SyntheticFailureLab } from "./SyntheticFailureLab";
+import { TargetedReturnDemo } from "./TargetedReturnDemo";
 
 type Stage = "draft" | "approved" | "unknown" | "settled" | "returned";
 
@@ -87,7 +92,12 @@ export function PublicDemo() {
 				</div>
 			</section>
 			<ColumnEvidenceReplay fixtureOnly />
+			<SyntheticFailureLab />
+			<TargetedReturnDemo />
 			<HeldAchDemo />
+			<InboundAchDemo />
+			<BookHoldDemo />
+			<AccountReportDemo />
 		</main>
 	);
 }

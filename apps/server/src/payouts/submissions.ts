@@ -85,7 +85,11 @@ async function submitAttempt(
 				toStoredRequest(buildProviderRequest(attempt, options));
 		}
 	} catch (error) {
-		await recordSubmissionFailure(pool, attempt, error, claimed, requestStatus);
+		await recordSubmissionFailure(pool, attempt, {
+			error,
+			outcomeUnknown: claimed,
+			expectedStatus: requestStatus,
+		});
 		return;
 	}
 	const claim = await pool.query<{
@@ -178,14 +182,13 @@ async function submitAttempt(
 			error.status < 500 &&
 			error.status !== 408 &&
 			error.status !== 429;
-		await recordSubmissionFailure(
-			pool,
-			claimedAttempt,
+		await recordSubmissionFailure(pool, claimedAttempt, {
 			error,
-			claimed || (providerRequestStarted && !definitiveRejection),
-			"submitting",
+			outcomeUnknown:
+				claimed || (providerRequestStarted && !definitiveRejection),
+			expectedStatus: "submitting",
 			claimId,
-		);
+		});
 	}
 }
 
@@ -370,11 +373,14 @@ function toStoredRequest(
 async function recordSubmissionFailure(
 	pool: Pool,
 	attempt: QueuedAttempt,
-	error: unknown,
-	outcomeUnknown: boolean,
-	expectedStatus: string,
-	claimId?: string,
+	failure: {
+		error: unknown;
+		outcomeUnknown: boolean;
+		expectedStatus: string;
+		claimId?: string;
+	},
 ): Promise<void> {
+	const { error, outcomeUnknown, expectedStatus, claimId } = failure;
 	const message =
 		error instanceof Error ? error.message : "Provider outcome is unknown.";
 	const client = await pool.connect();

@@ -137,14 +137,9 @@ describe("sandbox event backfill", () => {
 	});
 
 	it("compares matching payout journals and leaves unmapped balance buckets unresolved", async () => {
-		await resolvePayoutAttempt(
-			pool,
-			attemptId,
-			"settled",
-			undefined,
-			true,
-			"column",
-		);
+		await resolvePayoutAttempt(pool, attemptId, "settled", {
+			providerMode: "column",
+		});
 		const row = {
 			bank_account_id: "bacc_test",
 			transaction_id: range.transferId,
@@ -522,22 +517,13 @@ describe("sandbox event backfill", () => {
 	});
 
 	it("quarantines a queued replacement when return lookup finds a dispute", async () => {
-		await resolvePayoutAttempt(
-			pool,
-			attemptId,
-			"settled",
-			undefined,
-			true,
-			"column",
-		);
-		await resolvePayoutAttempt(
-			pool,
-			attemptId,
-			"returned",
-			"R02",
-			true,
-			"column",
-		);
+		await resolvePayoutAttempt(pool, attemptId, "settled", {
+			providerMode: "column",
+		});
+		await resolvePayoutAttempt(pool, attemptId, "returned", {
+			returnCode: "R02",
+			providerMode: "column",
+		});
 		const obligation = await pool.query<{ obligation_id: string }>(
 			"SELECT obligation_id FROM payout_attempts WHERE id=$1",
 			[attemptId],
@@ -651,14 +637,9 @@ describe("sandbox event backfill", () => {
 		expect(result.evidence[0]?.observed).toEqual([]);
 		expect(result.reviewReason).toContain("incomplete");
 		await expect(
-			resolvePayoutAttempt(
-				pool,
-				attemptId,
-				"settled",
-				undefined,
-				true,
-				"column",
-			),
+			resolvePayoutAttempt(pool, attemptId, "settled", {
+				providerMode: "column",
+			}),
 		).rejects.toThrow("manual review");
 		const state = await pool.query(
 			"SELECT status FROM payout_attempts WHERE id=$1",

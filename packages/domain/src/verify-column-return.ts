@@ -1,4 +1,5 @@
 import {
+	type ColumnObservation,
 	type ColumnReturnReplay,
 	returnedEvent,
 	settledEvent,
@@ -55,26 +56,32 @@ export function validateColumnReturnReplay(
 	const lines =
 		evidence.journals.find(({ sourceType }) => sourceType === "payout_returned")
 			?.lines ?? [];
-	if (
-		lines.length !== 2 ||
-		!lines.some(
-			(line) =>
-				line.account === "bank_cash" &&
-				line.debitMinor === evidence.amountMinor &&
-				line.creditMinor === "0",
-		) ||
-		!lines.some(
-			(line) =>
-				line.account === "contractor_payable" &&
-				line.creditMinor === evidence.amountMinor &&
-				line.debitMinor === "0",
-		)
-	) {
+	if (!hasReturnJournal(lines, evidence.amountMinor)) {
 		findings.push(
 			"Column replay must restore the exact bank cash and contractor payable.",
 		);
 	}
 	return findings;
+}
+
+function hasReturnJournal(
+	lines: IncidentEvidence["journals"][number]["lines"],
+	amount: string,
+): boolean {
+	if (lines.length !== 2) return false;
+	const cashRestored = lines.some(
+		(line) =>
+			line.account === "bank_cash" &&
+			line.debitMinor === amount &&
+			line.creditMinor === "0",
+	);
+	if (!cashRestored) return false;
+	return lines.some(
+		(line) =>
+			line.account === "contractor_payable" &&
+			line.creditMinor === amount &&
+			line.debitMinor === "0",
+	);
 }
 
 function hasMatchingIdentity(
@@ -120,11 +127,12 @@ function validDeliveryDecisions(replay: ColumnReturnReplay): boolean {
 	for (const { event, deliveredAt, decision } of replay.deliveries) {
 		const timestamp = Date.parse(deliveredAt);
 		if (
-			!Number.isFinite(timestamp) ||
-			timestamp <= latestDelivery ||
-			!Number.isFinite(Date.parse(event.createdAt)) ||
-			timestamp < Date.parse(event.createdAt) ||
-			event.transferId !== replay.expected.transferId
+			!validDeliveryTime(
+				timestamp,
+				latestDelivery,
+				event,
+				replay.expected.transferId,
+			)
 		)
 			return false;
 		latestDelivery = timestamp;
@@ -146,4 +154,16 @@ function validDeliveryDecisions(replay: ColumnReturnReplay): boolean {
 		decisions.has("duplicate") &&
 		decisions.has("older_observation")
 	);
+}
+
+function validDeliveryTime(
+	timestamp: number,
+	latestDelivery: number,
+	event: ColumnObservation,
+	expectedTransfer: string,
+): boolean {
+	if (!Number.isFinite(timestamp) || timestamp <= latestDelivery) return false;
+	const createdAt = Date.parse(event.createdAt);
+	if (!Number.isFinite(createdAt) || timestamp < createdAt) return false;
+	return event.transferId === expectedTransfer;
 }

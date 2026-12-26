@@ -228,14 +228,23 @@ export async function createPayoutBatch(
 	}
 }
 
+interface ResolutionOptions {
+	returnCode?: string | undefined;
+	allowLateReturn?: boolean | undefined;
+	providerMode?: "replay" | "column" | undefined;
+}
+
 export async function resolvePayoutAttemptInTransaction(
 	client: PoolClient,
 	attemptId: string,
 	result: "settled" | "returned",
-	returnCode?: string | undefined,
-	allowLateReturn = true,
-	providerMode: "replay" | "column" = "replay",
+	options: ResolutionOptions = {},
 ): Promise<string> {
+	const {
+		returnCode,
+		allowLateReturn = true,
+		providerMode = "replay",
+	} = options;
 	const attempt = await client.query<PayoutAttemptForResolution>(
 		`SELECT batch_id, obligation_id, amount_minor, status, provider_mode, provider_transfer_id
 		 FROM payout_attempts WHERE id = $1 FOR UPDATE`,
@@ -269,9 +278,7 @@ export async function resolvePayoutAttempt(
 	pool: Pool,
 	attemptId: string,
 	result: "settled" | "returned",
-	returnCode?: string | undefined,
-	allowLateReturn = true,
-	providerMode: "replay" | "column" = "replay",
+	options: ResolutionOptions = {},
 ): Promise<void> {
 	const client = await pool.connect();
 	let batchId: string;
@@ -281,9 +288,7 @@ export async function resolvePayoutAttempt(
 			client,
 			attemptId,
 			result,
-			returnCode,
-			allowLateReturn,
-			providerMode,
+			options,
 		);
 		await client.query("COMMIT");
 	} catch (error) {

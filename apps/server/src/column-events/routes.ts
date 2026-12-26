@@ -13,16 +13,28 @@ import {
 } from "./inbox";
 import { advanceLookup, getLookup, startLookup } from "./lookups";
 
+type ColumnRouteConfig = {
+	bankMode: "replay" | "column";
+	columnApiKey?: string | undefined;
+	columnWebhookSecret?: string | undefined;
+	columnWebhookEndpointId?: string | undefined;
+	columnFetcher?: typeof fetch | undefined;
+};
+
 export function registerColumnWebhook(
 	app: FastifyInstance,
 	pool: Pool,
-	config: {
-		bankMode: "replay" | "column";
-		columnApiKey?: string | undefined;
-		columnWebhookSecret?: string | undefined;
-		columnWebhookEndpointId?: string | undefined;
-		columnFetcher?: typeof fetch | undefined;
-	},
+	config: ColumnRouteConfig,
+) {
+	registerReceiver(app, pool, config);
+	registerBackfillRoutes(app, pool, config);
+	registerLookupRoutes(app, pool, config);
+}
+
+function registerReceiver(
+	app: FastifyInstance,
+	pool: Pool,
+	config: ColumnRouteConfig,
 ) {
 	app.register(async (scope) => {
 		scope.removeContentTypeParser("application/json");
@@ -74,6 +86,13 @@ export function registerColumnWebhook(
 			}
 		});
 	});
+}
+
+function registerBackfillRoutes(
+	app: FastifyInstance,
+	pool: Pool,
+	config: ColumnRouteConfig,
+) {
 	app.post("/api/column/backfills", async (request, reply) => {
 		if (config.bankMode !== "column")
 			throw new Error("Column backfill requires sandbox mode.");
@@ -85,6 +104,36 @@ export function registerColumnWebhook(
 		);
 		return reply.status(201).send(run);
 	});
+	app.post<{ Params: { runId: string } }>(
+		"/api/column/backfills/:runId/advance",
+		async (request) => {
+			if (config.bankMode !== "column")
+				throw new Error("Column backfill requires sandbox mode.");
+			assertSandboxKey(config.columnApiKey);
+			return advanceColumnBackfill(
+				pool,
+				request.params.runId,
+				config.columnApiKey,
+				config.columnFetcher,
+			);
+		},
+	);
+	app.get<{ Params: { runId: string } }>(
+		"/api/column/backfills/:runId",
+		async (request) => {
+			if (config.bankMode !== "column")
+				throw new Error("Column backfill requires sandbox mode.");
+			assertSandboxKey(config.columnApiKey);
+			return getColumnBackfill(pool, request.params.runId, config.columnApiKey);
+		},
+	);
+}
+
+function registerLookupRoutes(
+	app: FastifyInstance,
+	pool: Pool,
+	config: ColumnRouteConfig,
+) {
 	app.post("/api/column/lookups", async (request, reply) => {
 		if (config.bankMode !== "column")
 			throw new Error("Column lookups require sandbox mode.");
@@ -114,29 +163,6 @@ export function registerColumnWebhook(
 				config.columnApiKey,
 				config.columnFetcher,
 			);
-		},
-	);
-	app.post<{ Params: { runId: string } }>(
-		"/api/column/backfills/:runId/advance",
-		async (request) => {
-			if (config.bankMode !== "column")
-				throw new Error("Column backfill requires sandbox mode.");
-			assertSandboxKey(config.columnApiKey);
-			return advanceColumnBackfill(
-				pool,
-				request.params.runId,
-				config.columnApiKey,
-				config.columnFetcher,
-			);
-		},
-	);
-	app.get<{ Params: { runId: string } }>(
-		"/api/column/backfills/:runId",
-		async (request) => {
-			if (config.bankMode !== "column")
-				throw new Error("Column backfill requires sandbox mode.");
-			assertSandboxKey(config.columnApiKey);
-			return getColumnBackfill(pool, request.params.runId, config.columnApiKey);
 		},
 	);
 }
