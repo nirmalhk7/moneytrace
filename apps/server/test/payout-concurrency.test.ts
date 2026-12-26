@@ -23,7 +23,9 @@ async function createDueObligation(
 		"SELECT id FROM obligations WHERE job_id = $1",
 		[job.id],
 	);
-	return obligations.rows[0]!.id;
+	const obligation = obligations.rows[0];
+	if (!obligation) throw new Error("Expected a due obligation");
+	return obligation.id;
 }
 
 describe("concurrent payout state changes", () => {
@@ -57,6 +59,8 @@ describe("concurrent payout state changes", () => {
 				"SELECT id FROM payout_attempts WHERE batch_id = $1",
 				[submitted.json().id],
 			);
+			const attempt = attempts.rows[0];
+			if (!attempt) throw new Error("Expected a payout attempt");
 			const client = await pool.connect();
 			const query = client.query;
 			const execute = query.bind(client) as (
@@ -69,7 +73,7 @@ describe("concurrent payout state changes", () => {
 			client.query = (async (sql: string, args?: unknown[]) => {
 				const result = await execute(sql, args);
 				if (sql.includes("FROM ledger_entries WHERE account = 'bank_cash'")) {
-					await resolvePayoutAttempt(pool, attempts.rows[0]!.id, "settled");
+					await resolvePayoutAttempt(pool, attempt.id, "settled");
 					didSettle = true;
 				}
 				return result;
@@ -110,6 +114,8 @@ describe("concurrent payout state changes", () => {
 				const backend = await client.query<{ pid: number }>(
 					"SELECT pg_backend_pid() AS pid",
 				);
+				const backendRow = backend.rows[0];
+				if (!backendRow) throw new Error("Expected PostgreSQL backend PID");
 				await client.query("BEGIN");
 				await client.query(
 					"UPDATE payout_batches SET status = 'completed' WHERE id = $1",
@@ -126,7 +132,7 @@ describe("concurrent payout state changes", () => {
 					const result = await pool.query<{ waiting: boolean }>(
 						`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 						 WHERE $1::int = ANY(pg_blocking_pids(pid))) AS waiting`,
-						[backend.rows[0]!.pid],
+						[backendRow.pid],
 					);
 					waiting = result.rows[0]?.waiting ?? false;
 					if (waiting) break;
