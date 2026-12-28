@@ -42,6 +42,36 @@ const reconcileSettlement = (
 ).reconcileSettlement;
 
 describe("settlement reconciliation", () => {
+	it("never reports a match when a duplicate settlement disagrees", () => {
+		const transferId = "conflicting_settlement";
+		const findings = domain.reconcileSettlement(
+			[
+				{
+					transferId,
+					amountMinor: "500",
+					status: "settled",
+					settlementLedgerEntryPresent: true,
+					returnLedgerEntryPresent: false,
+				},
+			],
+			["-500", "-499", "-499", "-501"].map((amountMinor) => ({
+				transactionId: transferId,
+				transactionType: "ach.outgoing_transfer.settled",
+				amountMinor,
+			})),
+		);
+		expect(
+			findings.map(({ classification, observedAmountMinor }) => [
+				classification,
+				observedAmountMinor,
+			]),
+		).toEqual([
+			["amount_mismatch", "-499"],
+			["amount_mismatch", "-501"],
+			["duplicate_report_transaction", undefined],
+		]);
+	});
+
 	it("matches report rows and identifies each payout discrepancy", () => {
 		expect(typeof reconcileSettlement).toBe("function");
 		if (!reconcileSettlement) return;
