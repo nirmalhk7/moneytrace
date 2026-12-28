@@ -184,6 +184,45 @@ describe("settlement reconciliation API", () => {
 		]);
 	});
 
+	it("preserves exact evidence and row order across concurrent batch imports", async () => {
+		const reportId = "report_order";
+		const rows = ["-9007199254740993", "9007199254740993"].map(
+			(available_amount) => ({
+				effective_at: "2026-10-27T16:10:00-05:00",
+				bank_account_id: "bacc_order",
+				transaction_id: "acht_repeat",
+				transaction_type: "ach.outgoing_transfer.settled",
+				currency: "USD",
+				available_amount,
+			}),
+		);
+		const submit = (items: typeof rows) =>
+			app.inject({
+				method: "POST",
+				url: "/api/reconciliation/reports",
+				payload: { reportId, rows: items },
+			});
+
+		const invalid = rows.map((row, index) =>
+			index === 1 ? { ...row, available_amount: "9223372036854775808" } : row,
+		);
+		expect((await submit(invalid)).statusCode).toBe(400);
+		const results = await Promise.all([submit(rows), submit(rows)]);
+		expect(results.map((result) => result.statusCode).sort()).toEqual([
+			200, 201,
+		]);
+		expect((await submit([...rows].reverse())).statusCode).toBe(400);
+
+		const stored = await pool.query<{ payload: unknown; amount: string }>(
+			`SELECT payload, amount_minor::text AS amount FROM settlement_reports
+			 WHERE report_id = $1 ORDER BY row_number`,
+			[reportId],
+		);
+		expect(stored.rows).toEqual(
+			rows.map((payload) => ({ payload, amount: payload.available_amount })),
+		);
+	});
+
 	it("rejects reuse of one report row number with different evidence", async () => {
 		const first = await app.inject({
 			method: "POST",
@@ -726,6 +765,83 @@ describe("settlement reconciliation API", () => {
 				available_amount: -2500,
 			},
 		]);
+	});
+
+	it.each([
+		[-2500, 2500],
+		[2500, -2500],
+	])(
+		"flags conflicting duplicate settlements (%i, %i) in either order",
+		async (first, second) => {
+			const reportId = `conflict_${first}`;
+			const { transferId } = await prepareMissingLedgerReport(
+				reportId,
+				[first, second].map((available_amount) => ({
+					transaction_type: "ach.outgoing_transfer.settled",
+					available_amount,
+				})),
+			);
+			const result = await app.inject({
+				method: "GET",
+				url: `/api/reconciliation?reportId=${reportId}`,
+			});
+			expect(result.statusCode).toBe(200);
+			expect(result.json().findings).toEqual(
+				expect.arrayContaining([
+					{
+						transactionId: transferId,
+						classification: "duplicate_report_transaction",
+						duplicateCount: 2,
+					},
+					{
+						transactionId: transferId,
+						classification: "amount_mismatch",
+						expectedAmountMinor: "2500",
+						observedAmountMinor: "2500",
+					},
+				]),
+			);
+		},
+	);
+
+	it("rechecks a stale repair after a conflicting report arrives", async () => {
+		const reportId = "initial_settlement";
+		const transaction_type = "ach.outgoing_transfer.settled";
+		const { transferId, attemptId } = await prepareMissingLedgerReport(
+			reportId,
+			[{ transaction_type, available_amount: -2500 }],
+		);
+		const upload = await app.inject({
+			method: "POST",
+			url: "/api/reconciliation/reports",
+			payload: {
+				reportId: "later_settlement",
+				rows: [
+					{
+						effective_at: "2026-10-27T16:11:00Z",
+						bank_account_id: "bacc_demo",
+						transaction_id: transferId,
+						transaction_type,
+						currency: "USD",
+						available_amount: -2400,
+					},
+				],
+			},
+		});
+		expect(upload.statusCode).toBe(201);
+		const repair = await app.inject({
+			method: "POST",
+			url: "/api/reconciliation/repairs",
+			payload: { reportId, rowNumber: 1 },
+		});
+		const journals = await pool.query(
+			"SELECT id FROM ledger_journals WHERE source_id = $1",
+			[attemptId],
+		);
+		expect({ status: repair.statusCode, journals: journals.rowCount }).toEqual({
+			status: 400,
+			journals: 0,
+		});
 	});
 
 	it("rejects ledger repair for a returned transfer", async () => {

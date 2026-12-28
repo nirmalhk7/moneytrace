@@ -293,6 +293,16 @@ function FindingsTable({
 	);
 }
 
+function groupEvidence(rows: Reconciliation["rows"]) {
+	const evidence = new Map<string | null, Reconciliation["rows"]>();
+	for (const row of rows) {
+		const group = evidence.get(row.transactionId);
+		if (group) group.push(row);
+		else evidence.set(row.transactionId, [row]);
+	}
+	return evidence;
+}
+
 function renderFindingRows(
 	data: Reconciliation | null,
 	busy: boolean,
@@ -309,13 +319,12 @@ function renderFindingRows(
 			</tr>
 		);
 	}
+	const evidence = groupEvidence(data.rows);
 	return data.findings.map((finding, index) => (
 		<FindingRow
 			key={`${finding.transactionId}-${finding.classification}-${index}`}
 			finding={finding}
-			rows={data.rows.filter(
-				(row) => row.transactionId === finding.transactionId,
-			)}
+			rows={evidence.get(finding.transactionId) ?? []}
 			busy={busy}
 			onRepair={onRepair}
 		/>
