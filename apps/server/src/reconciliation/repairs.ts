@@ -65,8 +65,8 @@ export async function repairSettledPayoutLedger(
 
 		const duplicateRows = await client.query<{ count: string }>(
 			`SELECT count(*)::text AS count FROM settlement_reports
-			 WHERE report_id = $1 AND transfer_id = $2`,
-			[reportId, row.transfer_id],
+			 WHERE transfer_id = $1`,
+			[row.transfer_id],
 		);
 		if (duplicateRows.rows[0]?.count !== "1") {
 			throw new Error("Duplicate report rows cannot authorize ledger repair.");
