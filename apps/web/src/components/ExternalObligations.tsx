@@ -1,6 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { request } from "../lib/api";
 import { formatUsd } from "../lib/money";
+import {
+	type ActivityRevision,
+	CaseActivityReview,
+} from "./CaseActivityReview";
 
 type ExternalObligation = {
 	source: string;
@@ -122,9 +126,12 @@ export function ExternalObligations() {
 	);
 }
 
+type CaseAction = "evidence" | "dispositions" | "activity";
+
 function useCaseActions(item: ExternalObligation) {
 	const [error, setError] = useState("");
 	const [message, setMessage] = useState("");
+	const [selectedRevision, setSelectedRevision] = useState("");
 	const [evidence, setEvidence] = useState<
 		Array<{
 			reportId: string;
@@ -135,8 +142,14 @@ function useCaseActions(item: ExternalObligation) {
 			accountMatches: boolean;
 		}>
 	>([]);
+	const [revisions, setRevisions] = useState<ActivityRevision[]>([]);
 	const [dispositions, setDispositions] = useState<
-		Array<{ decision: "wait" | "escalate"; note: string; createdAt: string }>
+		Array<{
+			decision: "wait" | "escalate";
+			note: string;
+			createdAt: string;
+			activityRevisionId?: string;
+		}>
 	>([]);
 	async function loadCase() {
 		const query = new URLSearchParams({
@@ -146,39 +159,45 @@ function useCaseActions(item: ExternalObligation) {
 		const result = await request<{
 			evidence: typeof evidence;
 			dispositions: typeof dispositions;
+			activity?: ActivityRevision[];
 		}>(`/api/exception-cases/export?${query}`);
 		setEvidence(result.evidence);
 		setDispositions(result.dispositions);
+		setRevisions(result.activity ?? []);
 	}
-	async function submit(
-		event: FormEvent<HTMLFormElement>,
-		kind: "evidence" | "dispositions",
-	) {
+	async function submit(event: FormEvent<HTMLFormElement>, kind: CaseAction) {
 		event.preventDefault();
 		const form = event.currentTarget;
 		const data = new FormData(form);
-		const body =
+		const body = Object.fromEntries(data);
+		const payload =
 			kind === "evidence"
-				? {
-						reportId: data.get("reportId"),
-						rowNumber: Number(data.get("rowNumber")),
-					}
-				: { decision: data.get("decision"), note: data.get("note") };
+				? { ...body, rowNumber: Number(body.rowNumber) }
+				: { ...body, activityRevisionId: body.activityRevisionId || undefined };
 		setError("");
 		setMessage("");
 		try {
-			await request(`/api/exception-cases/${kind}`, {
-				method: "POST",
-				body: JSON.stringify({
-					source: item.source,
-					externalId: item.externalId,
-					...body,
-				}),
-			});
+			const result = await request<{ revisionId?: string; recorded?: boolean }>(
+				`/api/exception-cases/${kind}`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						source: item.source,
+						externalId: item.externalId,
+						...payload,
+					}),
+				},
+			);
+			if (result?.revisionId) setSelectedRevision(result.revisionId);
 			setMessage(
-				kind === "evidence"
-					? "Evidence link recorded."
-					: "Disposition recorded.",
+				{
+					evidence: "Evidence link recorded.",
+					dispositions:
+						result?.recorded === false
+							? "Disposition already recorded."
+							: "Disposition recorded.",
+					activity: "Activity review saved.",
+				}[kind],
 			);
 			form.reset();
 			await loadCase();
@@ -219,6 +238,9 @@ function useCaseActions(item: ExternalObligation) {
 		message,
 		evidence,
 		dispositions,
+		revisions,
+		selectedRevision,
+		setSelectedRevision,
 		loadCase,
 		submit,
 		exportCase,
@@ -232,6 +254,9 @@ function CaseActions({ item }: { item: ExternalObligation }) {
 		message,
 		evidence,
 		dispositions,
+		revisions,
+		selectedRevision,
+		setSelectedRevision,
 		loadCase,
 		submit,
 		exportCase,
@@ -256,6 +281,12 @@ function CaseActions({ item }: { item: ExternalObligation }) {
 					{row.accountMatches ? "Account matches" : "Account conflict"}
 				</p>
 			))}
+			{item.source === "synthetic" && (
+				<CaseActivityReview
+					revisions={revisions}
+					onSubmit={(event) => void submit(event, "activity")}
+				/>
+			)}
 			<h4>Disposition history</h4>
 			{dispositions.length === 0 ? (
 				<p>No dispositions recorded.</p>
@@ -275,11 +306,18 @@ function CaseActions({ item }: { item: ExternalObligation }) {
 							</strong>
 							{" · "}
 							{entry.createdAt} · {entry.note}
+							{entry.activityRevisionId &&
+								` · Activity revision ${entry.activityRevisionId}`}
 						</li>
 					))}
 				</ol>
 			)}
-			<CaseForms onSubmit={(event, kind) => void submit(event, kind)} />
+			<CaseForms
+				onSubmit={(event, kind) => void submit(event, kind)}
+				revisions={revisions}
+				selectedRevision={selectedRevision}
+				onSelectRevision={setSelectedRevision}
+			/>
 			<button
 				type="button"
 				className="button outline small"
@@ -295,11 +333,14 @@ function CaseActions({ item }: { item: ExternalObligation }) {
 
 function CaseForms({
 	onSubmit,
+	revisions,
+	selectedRevision,
+	onSelectRevision,
 }: {
-	onSubmit: (
-		event: FormEvent<HTMLFormElement>,
-		kind: "evidence" | "dispositions",
-	) => void;
+	onSubmit: (event: FormEvent<HTMLFormElement>, kind: CaseAction) => void;
+	revisions: ActivityRevision[];
+	selectedRevision: string;
+	onSelectRevision: (revision: string) => void;
 }) {
 	return (
 		<>
@@ -322,6 +363,23 @@ function CaseForms({
 						<option value="escalate">Escalate</option>
 					</select>
 				</label>
+				{revisions.length > 0 && (
+					<label>
+						Activity revision
+						<select
+							name="activityRevisionId"
+							value={selectedRevision}
+							onChange={(event) => onSelectRevision(event.target.value)}
+						>
+							<option value="">No activity revision</option>
+							{revisions.map(({ revisionId }) => (
+								<option key={revisionId} value={revisionId}>
+									Revision {revisionId}
+								</option>
+							))}
+						</select>
+					</label>
+				)}
 				<label>
 					Note <input name="note" required maxLength={500} />
 				</label>

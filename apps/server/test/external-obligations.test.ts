@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
+import { reviewActivity } from "../src/cases/account-activity";
 import { createIsolatedTestPool } from "./test-pool";
 
 let app: FastifyInstance;
@@ -202,5 +203,120 @@ describe("external obligation import", () => {
 		await expect(pool.query("DELETE FROM case_evidence_links")).rejects.toThrow(
 			"append-only",
 		);
+	});
+	it("exports replayable activity revisions and deduplicates disposition retries", async () => {
+		const key = { source: "synthetic", externalId: "activity-case" };
+		const post = (url: string, payload: object) =>
+			app.inject({ method: "POST", url, payload });
+		const ledger = () =>
+			pool.query(`SELECT (SELECT count(*) FROM ledger_journals) AS journals,
+			(SELECT count(*) FROM ledger_entries) AS entries,
+			(SELECT count(*) FROM payout_attempts) AS attempts`);
+		const before = (await ledger()).rows;
+		expect(
+			(
+				await post("/api/external-obligations", {
+					...key,
+					bankAccountId: "bacc-case",
+					currency: "USD",
+					beneficiaryReference: "synthetic-beneficiary",
+					amountMinor: "9000",
+				})
+			).statusCode,
+		).toBe(201);
+		const fixture = (name: string) =>
+			post("/api/exception-cases/activity", { ...key, fixture: name });
+		const responses = await Promise.all([
+			fixture("debit-only"),
+			fixture("debit-only"),
+		]);
+		expect(responses.map((result) => result.statusCode).sort()).toEqual([
+			200, 201,
+		]);
+		const firstRevision = responses[0].json().revisionId;
+		expect(responses[1].json().revisionId).toBe(firstRevision);
+		const disposition = (revision: string) =>
+			post("/api/exception-cases/dispositions", {
+				...key,
+				decision: "wait",
+				note: "Keep for review",
+				activityRevisionId: revision,
+			});
+		const attempts = await Promise.all([
+			disposition(firstRevision),
+			disposition(firstRevision),
+		]);
+		expect(attempts.map((result) => result.statusCode).sort()).toEqual([
+			200, 201,
+		]);
+		expect((await disposition("1invalid")).statusCode).toBe(400);
+		const late = await fixture("late-return");
+		expect(late.statusCode).toBe(201);
+		expect((await disposition(late.json().revisionId)).statusCode).toBe(201);
+		for (const name of ["partial-pages", "rolled-up", "amount-conflict"])
+			expect((await fixture(name)).statusCode).toBe(201);
+		const otherKey = { ...key, externalId: "other-activity-case" };
+		expect(
+			(
+				await post("/api/external-obligations", {
+					...otherKey,
+					bankAccountId: "bacc-other",
+					currency: "USD",
+					beneficiaryReference: "synthetic-beneficiary",
+					amountMinor: "9000",
+				})
+			).statusCode,
+		).toBe(201);
+		expect(
+			(
+				await post("/api/exception-cases/dispositions", {
+					...otherKey,
+					decision: "wait",
+					note: "Other case",
+					activityRevisionId: firstRevision,
+				})
+			).statusCode,
+		).toBe(404);
+		const result = (
+			await app.inject(
+				"/api/exception-cases/export?source=synthetic&externalId=activity-case",
+			)
+		).json();
+		expect(result).toMatchObject({
+			version: 2,
+			status: "unresolved",
+			payoutAuthorized: false,
+		});
+		expect(
+			result.dispositions.map(
+				(entry: { activityRevisionId: string }) => entry.activityRevisionId,
+			),
+		).toEqual([firstRevision, late.json().revisionId]);
+		expect(
+			result.activity.map(
+				(entry: { snapshot: { result: { reason: string } } }) =>
+					entry.snapshot.result.reason,
+			),
+		).toEqual([
+			"awaiting-return",
+			"debit-and-return-observed",
+			"partial-pages",
+			"ambiguous-postings",
+			"ambiguous-postings",
+		]);
+		for (const { snapshot } of result.activity)
+			expect(reviewActivity(snapshot.input)).toEqual(snapshot.result);
+		expect(result.activity[1].snapshot.result).toMatchObject({
+			duplicateCount: 1,
+			postings: [
+				{ posting: { amountMinor: "9000" }, finding: "consistent" },
+				{ posting: { amountMinor: "-9000" }, finding: "consistent" },
+				{ posting: { amountMinor: "-9000" }, finding: "different-account" },
+			],
+		});
+		await expect(
+			pool.query("DELETE FROM case_activity_reviews"),
+		).rejects.toThrow("append-only");
+		expect((await ledger()).rows).toEqual(before);
 	});
 });

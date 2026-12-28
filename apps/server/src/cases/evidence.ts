@@ -2,6 +2,11 @@ import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { parseBody } from "../parse-body";
+import {
+	activityFixture,
+	reviewActivity,
+	syntheticActivity,
+} from "./account-activity";
 
 const caseKey = {
 	source: z.string().trim().min(1).max(100),
@@ -12,14 +17,25 @@ const linkSchema = z.object({
 	reportId: z.string().trim().min(1).max(160),
 	rowNumber: z.number().int().positive(),
 });
+const revisionSchema = z
+	.string()
+	.regex(/^[1-9]\d{0,18}$/)
+	.refine((id) => id.length < 19 || id <= "9223372036854775807");
+const activitySchema = z.object({
+	...caseKey,
+	source: z.literal("synthetic"),
+	fixture: activityFixture,
+});
 const dispositionSchema = z.object({
 	...caseKey,
 	decision: z.enum(["wait", "escalate"]),
+	activityRevisionId: revisionSchema.optional(),
 	note: z.string().trim().min(1).max(500),
 });
 
 export function registerCaseEvidenceRoutes(app: FastifyInstance, pool: Pool) {
 	registerEvidenceLinkRoute(app, pool);
+	registerActivityReviewRoute(app, pool);
 	registerDispositionRoute(app, pool);
 	registerCaseExportRoute(app, pool);
 }
@@ -49,19 +65,79 @@ function registerEvidenceLinkRoute(app: FastifyInstance, pool: Pool) {
 	});
 }
 
+function registerActivityReviewRoute(app: FastifyInstance, pool: Pool) {
+	app.post("/api/exception-cases/activity", async (request, reply) => {
+		const data = parseBody(activitySchema, request.body);
+		const key = [data.source, data.externalId];
+		const {
+			rows: [obligation],
+		} = await pool.query<{
+			bankAccountId: string;
+			amountMinor: string;
+			currency: string;
+		}>(
+			`SELECT bank_account_id AS "bankAccountId", amount_minor::text AS "amountMinor", currency
+			 FROM external_obligations WHERE source=$1 AND external_id=$2`,
+			key,
+		);
+		if (!obligation)
+			return reply.code(404).send({ error: "Obligation not found." });
+		const input = syntheticActivity(data.fixture, {
+			...obligation,
+			transferId: "acht_synthetic_case_review",
+		});
+		const snapshot = { version: 1, input, result: reviewActivity(input) };
+		const fixture = `v1:${data.fixture}`;
+		const inserted = await pool.query(
+			`INSERT INTO case_activity_reviews (source, external_id, fixture, snapshot)
+			 VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING
+			 RETURNING id::text AS "revisionId"`,
+			[...key, fixture, snapshot],
+		);
+		if (inserted.rowCount) return reply.code(201).send(inserted.rows[0]);
+		const existing = await pool.query(
+			`SELECT id::text AS "revisionId" FROM case_activity_reviews
+			 WHERE source=$1 AND external_id=$2 AND fixture=$3`,
+			[...key, fixture],
+		);
+		return existing.rows[0];
+	});
+}
+
 function registerDispositionRoute(app: FastifyInstance, pool: Pool) {
 	app.post("/api/exception-cases/dispositions", async (request, reply) => {
 		const input = parseBody(dispositionSchema, request.body);
+		const parameters = [
+			input.source,
+			input.externalId,
+			input.decision,
+			input.note,
+			input.activityRevisionId ?? null,
+		];
 		const result = await pool.query(
-			`INSERT INTO case_dispositions (source, external_id, decision, note)
-			 SELECT $1,$2,$3,$4
+			`INSERT INTO case_dispositions (source, external_id, decision, note, activity_revision_id)
+			 SELECT $1,$2,$3,$4,$5::bigint
 			 WHERE EXISTS (SELECT 1 FROM external_obligations WHERE source=$1 AND external_id=$2)
-			 RETURNING id`,
-			[input.source, input.externalId, input.decision, input.note],
+			   AND ($5::bigint IS NULL OR EXISTS (
+			     SELECT 1 FROM case_activity_reviews WHERE source=$1 AND external_id=$2 AND id=$5::bigint
+			   ))
+			   AND NOT EXISTS (
+			     SELECT 1 FROM case_dispositions WHERE source=$1 AND external_id=$2
+			       AND decision=$3 AND note=$4 AND activity_revision_id IS NOT DISTINCT FROM $5::bigint
+			   )
+			 ON CONFLICT DO NOTHING RETURNING id`,
+			parameters,
 		);
-		if (!result.rowCount)
-			return reply.code(404).send({ error: "Obligation not found." });
-		return reply.code(201).send({ recorded: true });
+		if (result.rowCount) return reply.code(201).send({ recorded: true });
+		const existing = await pool.query(
+			`SELECT 1 FROM case_dispositions WHERE source=$1 AND external_id=$2
+			   AND decision=$3 AND note=$4 AND activity_revision_id IS NOT DISTINCT FROM $5::bigint`,
+			parameters,
+		);
+		if (existing.rowCount) return { recorded: false };
+		return reply
+			.code(404)
+			.send({ error: "Obligation or activity revision not found." });
 	});
 }
 
@@ -90,12 +166,17 @@ function registerCaseExportRoute(app: FastifyInstance, pool: Pool) {
 				[input.source, input.externalId],
 			);
 			const dispositions = await pool.query(
-				`SELECT decision, note, created_at AS "createdAt"
+				`SELECT decision, note, created_at AS "createdAt", activity_revision_id::text AS "activityRevisionId"
 				 FROM case_dispositions WHERE source=$1 AND external_id=$2 ORDER BY id`,
 				[input.source, input.externalId],
 			);
+			const activity = await pool.query(
+				`SELECT id::text AS "revisionId", fixture, snapshot FROM case_activity_reviews
+				 WHERE source=$1 AND external_id=$2 ORDER BY id`,
+				[input.source, input.externalId],
+			);
 			return {
-				version: 1,
+				version: 2,
 				obligation: row,
 				status: "unresolved",
 				payoutAuthorized: false,
@@ -103,6 +184,7 @@ function registerCaseExportRoute(app: FastifyInstance, pool: Pool) {
 					"Evidence links are operator supplied. Funding, attempt, and ledger account scope are unverified.",
 				evidence: evidence.rows,
 				dispositions: dispositions.rows,
+				activity: activity.rows,
 			};
 		},
 	);

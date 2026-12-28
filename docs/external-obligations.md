@@ -37,3 +37,18 @@ The public demo reuses the existing synthetic $90 settlement and late-return
 case. Its funding attribution and replacement payout are unknown. It makes no
 API calls and does not authorize a payout. See
 [the Column walkthrough](column-demo.md) for the replay and verification.
+
+## Review synthetic account activity
+
+Open a synthetic $90 obligation and select the debit fixture. Record a wait
+disposition, then review the debit and later return fixture. The second
+revision shows both signed postings, skips the repeated posting and flags the
+equal debit on a different account. Partial pages, rolled-up batches and
+amount conflicts have separate fixtures. The case remains unresolved throughout.
+
+The case JSON includes versioned fixture inputs, the review result and the
+revision selected for each disposition. Repeating the same decision and note
+for the same revision returns the existing result. Selecting a different
+revision preserves the earlier decision. Activity review uses generated test
+data and makes zero provider requests. Running balances are included for
+context. Funding attribution remains unknown.
