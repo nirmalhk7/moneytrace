@@ -37,23 +37,10 @@ export async function importSettlementReport(
 				"Settlement report ID already exists with different row data.",
 			);
 		}
-		const params = [reportId, JSON.stringify(rows)];
-		// Ordinality keeps each JSON payload tied to its one-based evidence row.
-		const inserted = await client.query(
-			`INSERT INTO settlement_reports
-			   (report_id, row_number, bank_account_id, transfer_id,
-			    transaction_type, effective_at, amount_minor, payload)
-			 SELECT $1, position, payload->>'bank_account_id', payload->>'transaction_id',
-			        payload->>'transaction_type', (payload->>'effective_at')::timestamptz,
-			        (payload->>'available_amount')::bigint, payload
-			 FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS input(payload, position)
-			 ON CONFLICT (report_id, row_number) DO NOTHING`,
-			params,
-		);
-		const importedRows = inserted.rowCount ?? 0;
-		if (importedRows !== rows.length) {
-			await verifyReportRows(client, params, rows.length);
-		}
+		const onlyRow = rows.length === 1 ? rows[0] : undefined;
+		const importedRows = onlyRow
+			? await importSingleRow(client, reportId, onlyRow)
+			: await importBatch(client, reportId, rows);
 		await client.query("COMMIT");
 		return importedRows;
 	} catch (error) {
@@ -62,6 +49,67 @@ export async function importSettlementReport(
 	} finally {
 		client.release();
 	}
+}
+
+async function importSingleRow(
+	client: PoolClient,
+	reportId: string,
+	row: ColumnReportRow,
+): Promise<number> {
+	const payload = JSON.stringify(row);
+	const inserted = await client.query(
+		`INSERT INTO settlement_reports
+		   (report_id, row_number, bank_account_id, transfer_id,
+		    transaction_type, effective_at, amount_minor, payload)
+		 VALUES ($1, 1, $2, $3, $4, $5, $6, $7::jsonb)
+		 ON CONFLICT (report_id, row_number) DO NOTHING`,
+		[
+			reportId,
+			row.bank_account_id,
+			row.transaction_id,
+			row.transaction_type,
+			row.effective_at,
+			row.available_amount,
+			payload,
+		],
+	);
+	if (inserted.rowCount) return 1;
+	const existing = await client.query<{ matches: boolean }>(
+		`SELECT payload = $2::jsonb AS matches FROM settlement_reports
+		 WHERE report_id = $1 AND row_number = 1`,
+		[reportId, payload],
+	);
+	if (!existing.rows[0]?.matches) {
+		throw new Error(
+			"Settlement report ID already exists with different row data.",
+		);
+	}
+	return 0;
+}
+
+async function importBatch(
+	client: PoolClient,
+	reportId: string,
+	rows: readonly ColumnReportRow[],
+): Promise<number> {
+	const params = [reportId, JSON.stringify(rows)];
+	// Ordinality keeps each JSON payload tied to its one-based evidence row.
+	const inserted = await client.query(
+		`INSERT INTO settlement_reports
+		   (report_id, row_number, bank_account_id, transfer_id,
+		    transaction_type, effective_at, amount_minor, payload)
+		 SELECT $1, position, payload->>'bank_account_id', payload->>'transaction_id',
+		        payload->>'transaction_type', (payload->>'effective_at')::timestamptz,
+		        (payload->>'available_amount')::bigint, payload
+		 FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS input(payload, position)
+		 ON CONFLICT (report_id, row_number) DO NOTHING`,
+		params,
+	);
+	const importedRows = inserted.rowCount ?? 0;
+	if (importedRows !== rows.length) {
+		await verifyReportRows(client, params, rows.length);
+	}
+	return importedRows;
 }
 
 async function verifyReportRows(
