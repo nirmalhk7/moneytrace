@@ -767,6 +767,83 @@ describe("settlement reconciliation API", () => {
 		]);
 	});
 
+	it.each([
+		[-2500, 2500],
+		[2500, -2500],
+	])(
+		"flags conflicting duplicate settlements (%i, %i) in either order",
+		async (first, second) => {
+			const reportId = `conflict_${first}`;
+			const { transferId } = await prepareMissingLedgerReport(
+				reportId,
+				[first, second].map((available_amount) => ({
+					transaction_type: "ach.outgoing_transfer.settled",
+					available_amount,
+				})),
+			);
+			const result = await app.inject({
+				method: "GET",
+				url: `/api/reconciliation?reportId=${reportId}`,
+			});
+			expect(result.statusCode).toBe(200);
+			expect(result.json().findings).toEqual(
+				expect.arrayContaining([
+					{
+						transactionId: transferId,
+						classification: "duplicate_report_transaction",
+						duplicateCount: 2,
+					},
+					{
+						transactionId: transferId,
+						classification: "amount_mismatch",
+						expectedAmountMinor: "2500",
+						observedAmountMinor: "2500",
+					},
+				]),
+			);
+		},
+	);
+
+	it("rechecks a stale repair after a conflicting report arrives", async () => {
+		const reportId = "initial_settlement";
+		const transaction_type = "ach.outgoing_transfer.settled";
+		const { transferId, attemptId } = await prepareMissingLedgerReport(
+			reportId,
+			[{ transaction_type, available_amount: -2500 }],
+		);
+		const upload = await app.inject({
+			method: "POST",
+			url: "/api/reconciliation/reports",
+			payload: {
+				reportId: "later_settlement",
+				rows: [
+					{
+						effective_at: "2026-10-27T16:11:00Z",
+						bank_account_id: "bacc_demo",
+						transaction_id: transferId,
+						transaction_type,
+						currency: "USD",
+						available_amount: -2400,
+					},
+				],
+			},
+		});
+		expect(upload.statusCode).toBe(201);
+		const repair = await app.inject({
+			method: "POST",
+			url: "/api/reconciliation/repairs",
+			payload: { reportId, rowNumber: 1 },
+		});
+		const journals = await pool.query(
+			"SELECT id FROM ledger_journals WHERE source_id = $1",
+			[attemptId],
+		);
+		expect({ status: repair.statusCode, journals: journals.rowCount }).toEqual({
+			status: 400,
+			journals: 0,
+		});
+	});
+
 	it("rejects ledger repair for a returned transfer", async () => {
 		await expectRejectedLedgerRepair("report_repair_returned", [
 			{
