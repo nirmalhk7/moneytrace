@@ -114,3 +114,104 @@ it("rejects a changed source, prior decision, bank evidence or stale comparison"
 		expect(() => reviewClose(text.replace(from, to))).toThrow();
 	}
 });
+
+it.each([
+	{ platform_id: "foreign" },
+	{ day: "2026-03-10" },
+	{ zone: "UTC" },
+	{ coverage: "partial" },
+])("ignores unverified next-day directory scope %o", (scope) => {
+	const first = closeFixture("receipts");
+	const next = returnDay();
+	const reserve = "bacc_reserve";
+	const number = "num_reserve";
+	const transfer = "acht_reserve";
+	first.movements.rows.push({
+		...first.movements.rows[0],
+		account_number_id: number,
+		bank_account_id: reserve,
+		transaction_id: transfer,
+		available_amount: "80",
+		available_balance: "25080",
+	});
+	first.movements.row_count = "8";
+	Object.assign(first.today.rows[1] ?? {}, {
+		transaction_count: "1",
+		available_balance_credit: "80",
+		available_balance_close: "25080",
+	});
+	next.previous = first.today;
+	Object.assign(next.today.rows[1] ?? {}, {
+		available_balance_open: "25080",
+		available_balance_close: "25080",
+	});
+	first.registry?.numbers.push({
+		id: number,
+		bank: reserve,
+		customer: "Clover",
+	});
+	first.registry?.references.push({
+		transfer,
+		number,
+		customer: "Clover",
+		cents: "80",
+	});
+	const registry = {
+		platform_id: next.platform_id,
+		day: next.today.from_date,
+		zone: next.today.time_zone,
+		coverage: "complete",
+		numbers: [
+			{ id: "num_a", bank: "bacc_reserve", customer: "Clover" },
+			{ id: number, bank: "bacc_market", customer: "Alder" },
+			{ id: "num_shared", bank: "bacc_reserve", customer: "Clover" },
+		],
+		references: [
+			{
+				transfer: "acht_1",
+				customer: "Clover",
+				number: "num_a",
+				cents: "6000",
+			},
+			{ transfer: "foreign", customer: "Clover", number: "num_a", cents: "80" },
+		],
+		...scope,
+	};
+	const started = reviewClose(closeText(first));
+	const result = followClose(started, closeText({ ...next, registry }));
+	const absent = followClose(started, closeText(next));
+	expect(result.queue).toEqual(absent.queue);
+	expect(result.queue?.items[0]?.status).toBe("Returned");
+	expect(result.queue?.totals).toEqual([
+		{ customer: "Alder", cents: "5500" },
+		{ customer: "Clover", cents: "80" },
+	]);
+	const corrected = correctReview(result, JSON.stringify(sampleCorrection));
+	expect(corrected.queue?.totals).toEqual([
+		{ customer: "Alder", cents: "8500" },
+		{ customer: "Clover", cents: "80" },
+	]);
+	expect(reviewClose(JSON.stringify(corrected))).toEqual(corrected);
+});
+
+it("ignores a foreign expected receipt even without a parent conflict", () => {
+	const next = returnDay();
+	const registry = {
+		platform_id: "foreign",
+		day: next.today.from_date,
+		zone: next.today.time_zone,
+		coverage: "complete",
+		numbers: [],
+		references: [
+			{
+				transfer: "acht_1",
+				customer: "Clover",
+				number: "num_a",
+				cents: "6000",
+			},
+		],
+	};
+	const first = reviewClose(closeText(closeFixture("receipts")));
+	const result = followClose(first, closeText({ ...next, registry }));
+	expect(result.queue?.items[0]?.status).toBe("Returned");
+});

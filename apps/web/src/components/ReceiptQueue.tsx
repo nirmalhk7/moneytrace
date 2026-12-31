@@ -7,6 +7,7 @@ import {
 	type reviewClose,
 } from "../lib/close-review";
 import { formatUsd } from "../lib/money";
+import { registryFor } from "../lib/receipt-matching";
 import { DirectoryCorrection } from "./DirectoryCorrection";
 
 type Review = ReturnType<typeof reviewClose>;
@@ -78,8 +79,9 @@ export function ReceiptQueue({ review, update }: ReviewProps) {
 		<section aria-label="Receipt review">
 			<h3>Incoming receipts · {count} in suspense</h3>
 			<p>
-				References apply on the original credit day. Totals exclude returns and
-				uncertain credits. They cannot establish available funds.
+				Only complete directories matching the reporting scope supply
+				references. Totals exclude returns and uncertain credits. They cannot
+				establish available funds.
 			</p>
 			{review.prior && (
 				<div>
@@ -171,9 +173,10 @@ function Sources({
 	rows,
 	transfer,
 }: { inputs: Review["inputs"]; rows: string[]; transfer: string }) {
+	const directory = registryFor(inputs);
 	return (
 		<>
-			{inputs.registry?.references
+			{directory?.references
 				.filter((ref) => ref.transfer === transfer)
 				.map((ref, i) => (
 					<p key={JSON.stringify([ref, i + 1])}>
@@ -187,7 +190,7 @@ function Sources({
 						{inputs.movements.id} row {line} · {row?.bank_account_id} ·{" "}
 						{row?.account_number_id || "No number ID"} · {row?.transaction_type}{" "}
 						· {row?.effective_at_utc} · {row?.available_amount} cents
-						{inputs.registry?.numbers
+						{directory?.numbers
 							.filter((n) => n.id === row?.account_number_id)
 							.map((n, i) => (
 								<span key={JSON.stringify([n, i + 1])}>

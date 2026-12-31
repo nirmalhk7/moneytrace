@@ -8,10 +8,10 @@ type Correction = Omit<Registry, "references"> & {
 	reason: string;
 };
 
-export function parentConflicts(...days: (Inputs | undefined)[]) {
+export function parentConflicts(...directories: (Registry | undefined)[]) {
 	const banks = new Map<string, Set<string>>();
-	for (const day of days)
-		for (const entry of day?.registry?.numbers ?? []) {
+	for (const day of directories)
+		for (const entry of day?.numbers ?? []) {
 			const set = banks.get(entry.id) ?? new Set<string>();
 			set.add(entry.bank);
 			banks.set(entry.id, set);
@@ -101,7 +101,11 @@ export function reviseDirectory(
 		...change.numbers,
 	];
 	const revised = { ...first, registry: { ...directory, numbers } };
-	const conflicts = parentConflicts(first, revised, next);
+	const conflicts = parentConflicts(
+		directory,
+		revised.registry,
+		registryFor(next),
+	);
 	for (const id of seen) if (conflicts.has(id)) throw Error(conflicts.get(id));
 	return revised;
 }

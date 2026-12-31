@@ -8,6 +8,7 @@ import {
 	registryFor,
 	valid,
 } from "./receipt-matching";
+type ScopedDirectory = ReturnType<typeof registryFor>;
 type Packet = ReturnType<typeof closeFixture>;
 function indexRows(rows: EvidenceRow[]) {
 	const grouped = new Map<string, Line[]>();
@@ -30,8 +31,8 @@ export type Prior = {
 	version: string;
 };
 
-function transfers(input: Packet, rows: Map<string, Line[]>) {
-	const ids = new Set(input.registry?.references.map((r) => r.transfer));
+function transfers(directory: ScopedDirectory, rows: Map<string, Line[]>) {
+	const ids = new Set(directory?.references.map((r) => r.transfer));
 	for (const [key, lines] of rows) {
 		if (lines.some((x) => x.row.transaction_type?.startsWith(incoming)))
 			ids.add(key);
@@ -39,12 +40,17 @@ function transfers(input: Packet, rows: Map<string, Line[]>) {
 	return ids;
 }
 
-function combined(input: Packet, past?: Packet) {
+function combined(
+	input: Packet,
+	directory: ScopedDirectory,
+	earlier: ScopedDirectory,
+	past?: Packet,
+) {
 	const current = indexRows(input.movements.rows);
 	const prior = indexRows(past?.movements.rows ?? []);
 	const ids = new Set([
-		...(past ? transfers(past, prior) : []),
-		...transfers(input, current),
+		...transfers(earlier, prior),
+		...transfers(directory, current),
 	]);
 	const ordered = new Set([...prior.keys(), ...current.keys(), ...ids]);
 	return [...ordered]
@@ -68,9 +74,9 @@ export function receiptQueue(
 	);
 	for (const a of past?.accounts ?? [])
 		if (a.status !== "consistent") consistent.delete(a.account);
-	const conflictFor = checkConflicts(input, past?.inputs);
+	const conflictFor = checkConflicts(directory, earlier);
 	const totals = new Map<string, bigint>();
-	const items = combined(input, past?.inputs).map(
+	const items = combined(input, directory, earlier, past?.inputs).map(
 		({ transfer, before, after }) => {
 			const conflict = conflictFor({ transfer, before, after });
 			const finding = conflict
@@ -126,11 +132,11 @@ export function validateDecisions(
 	});
 }
 
-function checkConflicts(input: Packet, past?: Packet) {
-	const conflicts = parentConflicts(past, input);
+function checkConflicts(directory: ScopedDirectory, earlier: ScopedDirectory) {
+	const conflicts = parentConflicts(earlier, directory);
 
-	const oldRefs = new Set(past?.registry?.references.map((r) => r.transfer));
-	const newRefs = new Set(input.registry?.references.map((r) => r.transfer));
+	const oldRefs = new Set(earlier?.references.map((r) => r.transfer));
+	const newRefs = new Set(directory?.references.map((r) => r.transfer));
 	return ({ transfer, before, after }: ReturnType<typeof combined>[number]) => {
 		const reused = oldRefs.has(transfer) && newRefs.has(transfer);
 		const shifted = !before.length && oldRefs.has(transfer) && after.length;
