@@ -1,22 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { Pool, type Pool as PoolType } from "pg";
 
-import { approveJob, createDraftJob } from "../jobs/store";
+import {
+	type IncidentEvidence,
+	type IncidentScenario,
+	verifyIncidentEvidence,
+} from "@money-trace/domain";
 import { migrate } from "../database/migrate";
-import { importSettlementReport } from "../reconciliation/store";
-import { repairSettledPayoutLedger } from "../reconciliation/repairs";
-import { createPayoutBatch, resolvePayoutAttempt } from "../payouts/store";
+import { approveJob, createDraftJob } from "../jobs/store";
+import { createPayoutBatch } from "../payouts/store";
 import {
 	retryUnknownPayoutAttempt,
 	simulateLostProviderResponse,
 	simulateMissingLedgerEntry,
 	submitPayoutBatch,
 } from "../payouts/submissions";
-import {
-	verifyIncidentEvidence,
-	type IncidentEvidence,
-	type IncidentScenario,
-} from "@money-trace/domain";
+import { repairSettledPayoutLedger } from "../reconciliation/repairs";
+import { importSettlementReport } from "../reconciliation/store";
+import { replayColumnReturn } from "./column-return";
 
 export interface IncidentRunResult {
 	evidence: IncidentEvidence;
@@ -56,6 +57,7 @@ export async function createIncidentRun(
 		let attemptId = "";
 		let transferId = "";
 		let requestKey = "";
+		let columnReplay: IncidentEvidence["columnReplay"];
 		if (scenario === "lost_response") {
 			const lost = await simulateLostProviderResponse(pool, obligationId);
 			attemptId = lost.attemptId;
@@ -113,8 +115,7 @@ export async function createIncidentRun(
 			await submitPayoutBatch(pool, batch.id, { mode: "replay" });
 			transferId =
 				(await readAttempt(pool, attemptId)).provider_transfer_id ?? "";
-			await resolvePayoutAttempt(pool, attemptId, "settled");
-			await resolvePayoutAttempt(pool, attemptId, "returned", "R29");
+			columnReplay = await replayColumnReturn(pool, attemptId, transferId);
 			observations.push(
 				{ sequence: 1, kind: "provider_status", value: "settled", transferId },
 				{ sequence: 2, kind: "provider_status", value: "returned", transferId },
@@ -130,6 +131,7 @@ export async function createIncidentRun(
 			transferId,
 			requestKey,
 			jobId: job.id,
+			columnReplay,
 		});
 		const verification = verifyIncidentEvidence(evidence);
 		if (!verification.valid) {
@@ -190,6 +192,7 @@ async function collectEvidence(
 		transferId: string;
 		requestKey: string;
 		jobId: string;
+		columnReplay: IncidentEvidence["columnReplay"];
 	},
 ): Promise<IncidentEvidence> {
 	const journals = await pool.query<IncidentEvidence["journals"][number]>(
@@ -205,7 +208,7 @@ async function collectEvidence(
 		[[input.jobId, input.attemptId]],
 	);
 	return {
-		version: 1,
+		version: input.columnReplay ? 2 : 1,
 		runId: input.runId,
 		scenario: input.scenario,
 		source: "replay",
@@ -214,6 +217,7 @@ async function collectEvidence(
 		openingFeeRevenueMinor: "0",
 		feeRevenueMinor: "1000",
 		observations: input.observations,
+		...(input.columnReplay ? { columnReplay: input.columnReplay } : {}),
 		requestKeys: [input.requestKey],
 		attemptIds: [input.attemptId],
 		transferIds: [input.transferId],

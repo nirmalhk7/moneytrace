@@ -3,6 +3,95 @@ import { describe, expect, it, vi } from "vitest";
 import { createAchTransfer, getAchTransfer } from "../src/providers/column";
 
 describe("Column ACH adapter", () => {
+	it.each([undefined, "live_key", "", "test_", "test_ bad", " test_key"])(
+		"rejects invalid key %s before either request",
+		async (apiKey) => {
+			const fetcher = vi.fn<typeof fetch>();
+			await expect(
+				createAchTransfer(
+					{
+						apiKey: apiKey as string,
+						bankAccountId: "bacc_1",
+						counterpartyId: "cpty_1",
+						amount: 1n,
+						description: "payout",
+						idempotencyKey: "key",
+					},
+					fetcher,
+				),
+			).rejects.toThrow("sandbox");
+			await expect(
+				getAchTransfer(apiKey as string, "acht_1", fetcher),
+			).rejects.toThrow("sandbox");
+			expect(fetcher).not.toHaveBeenCalled();
+		},
+	);
+
+	it("does not invent a return code for missing or conflicting details", async () => {
+		for (const return_details of [
+			[],
+			[{ return_code: "R01" }, { return_code: "R02" }],
+		]) {
+			const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+				new Response(
+					JSON.stringify({
+						id: "acht_1",
+						status: "returned",
+						return_details,
+					}),
+				),
+			);
+			expect(await getAchTransfer("test_key", "acht_1", fetcher)).toEqual({
+				id: "acht_1",
+				status: "returned",
+				...(return_details.length ? { returnEvidenceConflicting: true } : {}),
+			});
+		}
+	});
+
+	it("does not retry a rate-limited write outside the payout review boundary", async () => {
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(new Response("{}", { status: 429 }))
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ id: "acht_1", status: "initiated" })),
+			);
+		const request = createAchTransfer(
+			{
+				apiKey: "test_key",
+				bankAccountId: "bacc_1",
+				counterpartyId: "cpty_1",
+				amount: 1n,
+				description: "payout",
+				idempotencyKey: "same-key",
+			},
+			fetcher,
+		);
+		await expect(request).rejects.toMatchObject({ status: 429 });
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		expect(
+			fetcher.mock.calls.map(([, init]) =>
+				new Headers(init?.headers).get("Idempotency-Key"),
+			),
+		).toEqual(["same-key"]);
+	});
+
+	it("stops after five rate-limit retries", async () => {
+		vi.useFakeTimers();
+		try {
+			const fetcher = vi
+				.fn<typeof fetch>()
+				.mockImplementation(async () => new Response("{}", { status: 429 }));
+			const result = getAchTransfer("test_key", "acht_1", fetcher).catch(
+				(error: unknown) => error,
+			);
+			await vi.runAllTimersAsync();
+			expect(await result).toMatchObject({ status: 429 });
+			expect(fetcher).toHaveBeenCalledTimes(6);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it("submits an idempotent ACH credit in minor units", async () => {
 		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
 			new Response(JSON.stringify({ id: "acht_demo", status: "initiated" }), {
@@ -66,7 +155,7 @@ describe("Column ACH adapter", () => {
 				JSON.stringify({
 					id: "acht_demo",
 					status: "returned",
-					return_code: "R01",
+					return_details: [{ return_code: "R01" }],
 				}),
 				{
 					status: 200,

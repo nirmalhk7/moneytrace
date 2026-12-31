@@ -42,9 +42,13 @@ export function reconcileSettlement(
 	for (const transactions of groupTransactions(report).values()) {
 		const transaction = transactions[0];
 		if (!transaction) continue;
-		findings.push(
-			...classifyReportGroup(transaction, transactions.length, expectedById),
-		);
+		for (const finding of classifyReportGroup(
+			transaction,
+			transactions,
+			expectedById,
+		)) {
+			findings.push(finding);
+		}
 		if (expectedById.has(transaction.transactionId)) {
 			observedTransferIds.add(transaction.transactionId);
 		}
@@ -74,16 +78,16 @@ function groupTransactions(
 
 function classifyReportGroup(
 	transaction: ReportTransaction,
-	duplicateCount: number,
+	transactions: readonly ReportTransaction[],
 	expected: ReadonlyMap<string, ExpectedTransfer>,
 ): ReconciliationFinding[] {
 	const transfer = expected.get(transaction.transactionId);
 	const findings: ReconciliationFinding[] = [];
-	if (duplicateCount > 1) {
+	if (transactions.length > 1) {
 		findings.push({
 			transactionId: transaction.transactionId,
 			classification: "duplicate_report_transaction",
-			duplicateCount,
+			duplicateCount: transactions.length,
 		});
 	}
 	if (!transfer) {
@@ -95,7 +99,20 @@ function classifyReportGroup(
 		return findings;
 	}
 
-	findings.push(classifyKnownTransfer(transaction, transfer));
+	const first = classifyKnownTransfer(transaction, transfer);
+	if (transactions.length === 1) return [first];
+
+	// A matching row must not hide contradictory amounts in the same group.
+	const seen = new Set<string>();
+	const duplicateOnly = findings.length;
+	for (const row of transactions) {
+		if (seen.has(row.amountMinor)) continue;
+		seen.add(row.amountMinor);
+		const finding =
+			row === transaction ? first : classifyKnownTransfer(row, transfer);
+		if (finding.classification === "amount_mismatch") findings.push(finding);
+	}
+	if (findings.length === duplicateOnly) findings.push(first);
 	return findings;
 }
 
@@ -108,9 +125,13 @@ function classifyKnownTransfer(
 		expectedAmountMinor: transfer.amountMinor,
 		observedAmountMinor: transaction.amountMinor,
 	};
-	if (
-		absolute(BigInt(transaction.amountMinor)) !== BigInt(transfer.amountMinor)
-	) {
+	const observedAmount = BigInt(transaction.amountMinor);
+	const expectedAmount = BigInt(transfer.amountMinor);
+	const comparisonAmount =
+		transaction.transactionType === "ach.outgoing_transfer.settled"
+			? -observedAmount
+			: absolute(observedAmount);
+	if (comparisonAmount !== expectedAmount) {
 		return { ...resultBase, classification: "amount_mismatch" };
 	}
 	if (isReturned(transaction.transactionType)) {

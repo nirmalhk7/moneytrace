@@ -1,31 +1,39 @@
-import Fastify, { type FastifyInstance } from "fastify";
 import { parseUsdAmount } from "@money-trace/domain";
+import Fastify, { type FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
 
+import { registerActivityRoutes } from "./column-events/activity-routes";
+import { registerColumnWebhook } from "./column-events/routes";
+import { migrate } from "./database/migrate";
+import { registerIncidentRoutes } from "./incidents/routes";
 import { approveJob, createDraftJob } from "./jobs/store";
+import { requireOperatorToken } from "./operator-auth";
+import { parseBody } from "./parse-body";
 import { createPayoutBatch, resolvePayoutAttempt } from "./payouts/store";
 import {
 	retryUnknownPayoutAttempt,
-	simulateMissingLedgerEntry,
 	simulateLostProviderResponse,
+	simulateMissingLedgerEntry,
 	submitPayoutBatch,
 	syncPayoutBatch,
 } from "./payouts/submissions";
-import { migrate } from "./database/migrate";
+import { receiveReplayEvent } from "./reconciliation/events";
+import { repairSettledPayoutLedger } from "./reconciliation/repairs";
 import {
 	getReconciliation,
 	importSettlementReport,
 } from "./reconciliation/store";
-import { repairSettledPayoutLedger } from "./reconciliation/repairs";
-import { receiveReplayEvent } from "./reconciliation/events";
-import { createIncidentRun, getIncidentRun } from "./incidents/runs";
 
 export interface AppConfig {
+	operatorToken?: string | undefined;
+	localEvidenceTools?: boolean | undefined;
 	bankMode: "replay" | "column";
 	columnApiKey?: string | undefined;
 	columnBankAccountId?: string | undefined;
 	columnFetcher?: typeof fetch | undefined;
+	columnWebhookSecret?: string | undefined;
+	columnWebhookEndpointId?: string | undefined;
 	databaseUrl?: string | undefined;
 	migrationPool?: Pool | undefined;
 }
@@ -78,16 +86,10 @@ const ledgerRepairSchema = z.object({
 	rowNumber: z.number().int().positive(),
 });
 
-function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
-	const parsed = schema.safeParse(body);
-	if (!parsed.success) {
-		throw new Error(parsed.error.issues[0]?.message ?? "Request is invalid.");
-	}
-	return parsed.data;
-}
-
 export function buildApp(pool: Pool, config: AppConfig): FastifyInstance {
 	const app = Fastify({ logger: process.env.NODE_ENV !== "test" });
+	if (config.operatorToken !== undefined)
+		requireOperatorToken(app, config.operatorToken);
 
 	app.setErrorHandler((error, _request, reply) => {
 		const message =
@@ -96,6 +98,8 @@ export function buildApp(pool: Pool, config: AppConfig): FastifyInstance {
 		void reply.status(status).send({ error: message });
 	});
 
+	registerColumnWebhook(app, pool, config);
+	registerActivityRoutes(app, pool, config);
 	registerReadRoutes(app, pool, config);
 	registerJobRoutes(app, pool);
 	registerPayoutRoutes(app, pool, config);
@@ -109,40 +113,6 @@ export function buildApp(pool: Pool, config: AppConfig): FastifyInstance {
 		app.addHook("onClose", async () => config.migrationPool?.end());
 	}
 	return app;
-}
-
-function registerIncidentRoutes(
-	app: FastifyInstance,
-	pool: Pool,
-	config: AppConfig,
-): void {
-	app.post("/api/incidents/runs", async (request, reply) => {
-		if (!config.databaseUrl) {
-			throw new Error("Incident replay requires a configured database URL.");
-		}
-		const body = parseBody(
-			z.object({
-				scenario: z.enum(["lost_response", "missing_ledger", "late_return"]),
-			}),
-			request.body,
-		);
-		const result = await createIncidentRun(
-			pool,
-			config.databaseUrl,
-			body.scenario,
-		);
-		return reply.status(201).send(result);
-	});
-
-	app.get<{ Params: { runId: string } }>(
-		"/api/incidents/runs/:runId",
-		async (request) => {
-			if (!z.string().uuid().safeParse(request.params.runId).success) {
-				throw new Error("Incident run ID must be a UUID.");
-			}
-			return getIncidentRun(pool, request.params.runId);
-		},
-	);
 }
 
 function registerReadRoutes(
@@ -186,7 +156,11 @@ function registerReadRoutes(
 				 FROM jobs j
 			 LEFT JOIN job_allocations a ON a.job_id = j.id
 			 LEFT JOIN contractors c ON c.id = a.contractor_id
-			 GROUP BY j.id ORDER BY j.created_at DESC LIMIT 12`,
+			 WHERE j.status = 'draft' OR j.id IN (
+			   SELECT id FROM jobs WHERE status = 'approved'
+			   ORDER BY created_at DESC, id DESC LIMIT 12
+			 )
+			 GROUP BY j.id ORDER BY j.created_at DESC, j.id DESC`,
 				),
 				pool.query(
 					`SELECT o.id, o.job_id AS "jobId", j.title AS "jobTitle",
@@ -204,7 +178,16 @@ function registerReadRoutes(
 			 WHERE o.status <> 'paid' ORDER BY o.created_at DESC`,
 				),
 				pool.query(
-					`SELECT pb.id, pb.status, pb.created_at AS "createdAt",
+					`WITH syncable_batches AS (
+			   SELECT DISTINCT batch_id FROM payout_attempts
+			   WHERE $1 = 'column' AND provider_transfer_id IS NOT NULL
+			     AND status IN ('initiated', 'submitted', 'settled')
+			     AND (provider_status IS DISTINCT FROM 'completed' OR batch_id IN (
+			       SELECT id FROM payout_batches ORDER BY created_at DESC, id DESC LIMIT 10
+			     ))
+			 )
+			 SELECT pb.id, pb.status, pb.created_at AS "createdAt",
+			        sb.batch_id IS NOT NULL AS "canSync",
 			        json_agg(json_build_object(
 			          'id', pa.id, 'amount', pa.amount_minor::text, 'status', pa.status,
 			          'providerTransferId', pa.provider_transfer_id,
@@ -212,11 +195,16 @@ function registerReadRoutes(
 			          'obligationId', o.id, 'contractorName', c.name, 'jobTitle', j.title
 			        ) ORDER BY c.name) AS attempts
 				 FROM payout_batches pb
+			 LEFT JOIN syncable_batches sb ON sb.batch_id = pb.id
 			 JOIN payout_attempts pa ON pa.batch_id = pb.id
 			 JOIN obligations o ON o.id = pa.obligation_id
 			 JOIN contractors c ON c.id = o.contractor_id
 			 JOIN jobs j ON j.id = o.job_id
-			 GROUP BY pb.id ORDER BY pb.created_at DESC LIMIT 10`,
+			 WHERE sb.batch_id IS NOT NULL OR pb.id IN (
+			   SELECT id FROM payout_batches ORDER BY created_at DESC, id DESC LIMIT 10
+			 )
+			 GROUP BY pb.id, sb.batch_id ORDER BY pb.created_at DESC, pb.id DESC`,
+					[config.bankMode],
 				),
 			]);
 
@@ -314,6 +302,7 @@ function registerPayoutRoutes(
 			outcome: body.replayOutcome,
 			columnApiKey: config.columnApiKey,
 			columnBankAccountId: config.columnBankAccountId,
+			fetcher: config.columnFetcher,
 		});
 		return reply.status(201).send({ id: batch.id });
 	});
@@ -342,6 +331,7 @@ function registerPayoutRoutes(
 				mode: config.bankMode,
 				columnApiKey: config.columnApiKey,
 				columnBankAccountId: config.columnBankAccountId,
+				fetcher: config.columnFetcher,
 			});
 			return reply.status(201).send({ id: batch.id });
 		},
@@ -410,13 +400,18 @@ function registerPayoutSyncRoutes(
 	app.post<{ Params: { batchId: string } }>(
 		"/api/payout-batches/:batchId/sync",
 		async (request) => {
-			if (config.bankMode !== "column" || !config.columnApiKey) {
+			if (
+				config.bankMode !== "column" ||
+				!config.columnApiKey ||
+				!config.columnBankAccountId
+			) {
 				throw new Error(
 					"Column transfer sync requires Column sandbox mode and an API key.",
 				);
 			}
 			return syncPayoutBatch(pool, request.params.batchId, {
 				apiKey: config.columnApiKey,
+				bankAccountId: config.columnBankAccountId,
 				fetcher: config.columnFetcher,
 			});
 		},
@@ -483,6 +478,7 @@ function registerReconciliationRoutes(
 			body.reportId,
 			body.rowNumber,
 			config.columnBankAccountId,
+			config.bankMode,
 		);
 	});
 
@@ -509,6 +505,25 @@ function registerReconciliationRoutes(
 }
 
 export async function startServer(): Promise<FastifyInstance> {
+	if (
+		process.env.BANK_MODE &&
+		!["replay", "operator-replay", "column"].includes(process.env.BANK_MODE)
+	) {
+		throw new Error("Unknown BANK_MODE; server startup refused.");
+	}
+	if (process.env.BANK_MODE === "column") {
+		throw new Error(
+			"Column mode is disabled until authenticated operator controls and isolated sandbox entities are configured.",
+		);
+	}
+	if (
+		process.env.BANK_MODE === "operator-replay" &&
+		!/^[0-9a-f]{64}$/.test(process.env.OPERATOR_TOKEN ?? "")
+	) {
+		throw new Error(
+			"Operator replay requires a 64-character lowercase hexadecimal OPERATOR_TOKEN.",
+		);
+	}
 	const { Pool } = await import("pg");
 	const databaseUrl =
 		process.env.DATABASE_URL ??
@@ -520,9 +535,16 @@ export async function startServer(): Promise<FastifyInstance> {
 			? pool
 			: new Pool({ connectionString: directDatabaseUrl });
 	const app = buildApp(pool, {
+		operatorToken:
+			process.env.BANK_MODE === "operator-replay"
+				? process.env.OPERATOR_TOKEN
+				: undefined,
 		bankMode: process.env.BANK_MODE === "column" ? "column" : "replay",
+		localEvidenceTools: process.env.LOCAL_EVIDENCE_TOOLS === "true",
 		columnApiKey: process.env.COLUMN_API_KEY,
 		columnBankAccountId: process.env.COLUMN_BANK_ACCOUNT_ID,
+		columnWebhookSecret: process.env.COLUMN_WEBHOOK_SECRET,
+		columnWebhookEndpointId: process.env.COLUMN_WEBHOOK_ENDPOINT_ID,
 		databaseUrl: directDatabaseUrl,
 		migrationPool,
 	});

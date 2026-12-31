@@ -1,6 +1,6 @@
-import type { Obligation, Overview } from "../types";
 import { dateLabel } from "../lib/date";
 import { formatUsd } from "../lib/money";
+import type { Obligation, Overview } from "../types";
 import { StatusPill } from "./StatusPill";
 
 interface PayoutQueueProps {
@@ -233,7 +233,8 @@ function ObligationRow({
 			<td className="date-cell">{dateLabel(obligation.createdAt)}</td>
 			<td className="row-action">
 				{obligation.status === "in_progress" &&
-				obligation.latestAttemptStatus === "unknown" ? (
+				(obligation.latestAttemptStatus === "unknown" ||
+					obligation.latestAttemptStatus === "submitting") ? (
 					<button
 						type="button"
 						className="button small outline"

@@ -18,3 +18,19 @@ export type {
 	ReconciliationFinding,
 	ReportTransaction,
 } from "./reconciliation";
+
+export {
+	parseColumnEvents,
+	returnedEvent,
+	settledEvent,
+	traceColumnEvidence,
+} from "./column-evidence";
+export type {
+	ColumnObservation,
+	ColumnPayoutReference,
+	ColumnReportEvidence,
+	ColumnReturnReplay,
+} from "./column-evidence";
+export { demoExpected, demoSteps } from "./column-evidence-demo";
+export { fundingEvidence, syntheticBalances } from "./funding-demo";
+export type { FundingEvent, ReserveAction } from "./funding-demo";

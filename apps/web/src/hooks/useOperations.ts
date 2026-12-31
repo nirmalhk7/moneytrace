@@ -27,7 +27,7 @@ export function useOperations({
 	async function act(
 		action: () => Promise<void>,
 		success?: string,
-	): Promise<void> {
+	): Promise<boolean> {
 		setBusy(true);
 		setNotice("");
 		setLoadError("");
@@ -35,10 +35,12 @@ export function useOperations({
 			await action();
 			if (success) setNotice(success);
 			await refresh();
+			return true;
 		} catch (error) {
 			setLoadError(
 				error instanceof Error ? error.message : "The operation failed.",
 			);
+			return false;
 		} finally {
 			setBusy(false);
 		}
@@ -50,8 +52,8 @@ export function useOperations({
 		}, "Job approved. Contractor obligations are now available for payout.");
 	}
 
-	async function createJob(draft: JobDraft): Promise<void> {
-		await act(async () => {
+	async function createJob(draft: JobDraft): Promise<boolean> {
+		return act(async () => {
 			await request("/api/jobs", {
 				method: "POST",
 				body: JSON.stringify(draft),
@@ -69,7 +71,7 @@ export function useOperations({
 				}),
 			});
 			setSelected([]);
-		}, "Payout batch submitted.");
+		}, "Payout batch created. Check each attempt for its current state.");
 	}
 
 	async function retryPayout(obligationId: string): Promise<void> {
@@ -77,7 +79,7 @@ export function useOperations({
 			await request(`/api/obligations/${obligationId}/retry`, {
 				method: "POST",
 			});
-		}, "New payout attempt submitted.");
+		}, "New payout attempt created. Check its current state.");
 	}
 
 	async function recoverPayout(attemptId: string): Promise<void> {

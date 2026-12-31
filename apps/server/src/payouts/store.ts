@@ -36,6 +36,8 @@ interface PayoutAttemptForResolution {
 	obligation_id: string;
 	amount_minor: string;
 	status: string;
+	provider_mode: "replay" | "column" | null;
+	provider_transfer_id: string | null;
 }
 
 function createPayoutResolutionJournal(
@@ -96,7 +98,7 @@ async function recordPayoutResolution(
 	await client.query(
 		`UPDATE payout_attempts SET status = $2, return_code = $3, updated_at = now()
 		 WHERE id = $1`,
-		[attemptId, result, result === "returned" ? (returnCode ?? "R01") : null],
+		[attemptId, result, result === "returned" ? (returnCode ?? null) : null],
 	);
 	await client.query("UPDATE obligations SET status = $2 WHERE id = $1", [
 		row.obligation_id,
@@ -134,22 +136,34 @@ export async function createPayoutBatch(
 		if (obligations.rowCount !== obligationIds.length) {
 			throw new Error("Every selected obligation must be due.");
 		}
+		const disputed = await client.query(
+			`SELECT 1 FROM payout_attempts pa
+		 WHERE pa.obligation_id = ANY($1::uuid[]) AND (
+		 EXISTS (SELECT 1 FROM column_event_inbox ce WHERE ce.transfer_id=pa.provider_transfer_id AND (ce.disputed=true OR (ce.disposition='review' AND ce.event_type LIKE 'ach.outgoing_transfer.%')))
+		 OR EXISTS (SELECT 1 FROM column_event_conflicts cc WHERE cc.transfer_id=pa.provider_transfer_id)
+		 OR EXISTS (SELECT 1 FROM column_evidence_lookup_reviews lr WHERE lr.transfer_id=pa.provider_transfer_id)) LIMIT 1`,
+			[obligationIds],
+		);
+		if (disputed.rowCount)
+			throw new Error("Event evidence requires review before another payout.");
 
 		const requested = obligations.rows.reduce(
 			(sum, obligation) => sum + BigInt(obligation.amount_minor),
 			0n,
 		);
-		const bankCash = await client.query<{ balance: string }>(
-			`SELECT COALESCE(sum(debit_minor - credit_minor), 0)::text AS balance
-       FROM ledger_entries WHERE account = 'bank_cash'`,
-		);
-		const reserved = await client.query<{ amount: string }>(
-			`SELECT COALESCE(sum(amount_minor), 0)::text AS amount
-       FROM payout_attempts WHERE status IN ('queued', 'submitting', 'unknown', 'initiated', 'submitted')`,
+		const balances = await client.query<{
+			bank_cash: string;
+			reserved_cash: string;
+		}>(
+			`SELECT
+			   (SELECT COALESCE(sum(debit_minor - credit_minor), 0)::text
+			    FROM ledger_entries WHERE account = 'bank_cash') AS bank_cash,
+			   (SELECT COALESCE(sum(amount_minor), 0)::text FROM payout_attempts
+			    WHERE status IN ('queued', 'submitting', 'unknown', 'initiated', 'submitted')) AS reserved_cash`,
 		);
 		const available =
-			BigInt(bankCash.rows[0]?.balance ?? "0") -
-			BigInt(reserved.rows[0]?.amount ?? "0");
+			BigInt(balances.rows[0]?.bank_cash ?? "0") -
+			BigInt(balances.rows[0]?.reserved_cash ?? "0");
 
 		if (requested > available) {
 			throw new Error("Insufficient available bank cash.");
@@ -214,29 +228,68 @@ export async function createPayoutBatch(
 	}
 }
 
+interface ResolutionOptions {
+	returnCode?: string | undefined;
+	allowLateReturn?: boolean | undefined;
+	providerMode?: "replay" | "column" | undefined;
+}
+
+export async function resolvePayoutAttemptInTransaction(
+	client: PoolClient,
+	attemptId: string,
+	result: "settled" | "returned",
+	options: ResolutionOptions = {},
+): Promise<string> {
+	const {
+		returnCode,
+		allowLateReturn = true,
+		providerMode = "replay",
+	} = options;
+	const attempt = await client.query<PayoutAttemptForResolution>(
+		`SELECT batch_id, obligation_id, amount_minor, status, provider_mode, provider_transfer_id
+		 FROM payout_attempts WHERE id = $1 FOR UPDATE`,
+		[attemptId],
+	);
+	const row = attempt.rows[0];
+	if (!row) throw new Error("Payout attempt not found.");
+	if (row.provider_mode !== providerMode)
+		throw new Error(
+			"Payout provider mode does not match; inspect the original attempt manually.",
+		);
+	if (row.provider_transfer_id) {
+		const disputed = await client.query(
+			`SELECT 1 FROM column_event_inbox WHERE transfer_id=$1 AND disputed=true
+		 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1
+		 UNION ALL SELECT 1 FROM column_evidence_lookup_reviews WHERE transfer_id=$1 LIMIT 1`,
+			[row.provider_transfer_id],
+		);
+		if (disputed.rowCount)
+			throw new Error("Conflicting event evidence requires manual review.");
+	}
+	if (result === "returned" && row.status === "settled" && !allowLateReturn) {
+		throw new Error("A cancellation after settlement requires manual review.");
+	}
+	if (row.status !== result)
+		await recordPayoutResolution(client, attemptId, row, result, returnCode);
+	return row.batch_id;
+}
+
 export async function resolvePayoutAttempt(
 	pool: Pool,
 	attemptId: string,
 	result: "settled" | "returned",
-	returnCode?: string | undefined,
+	options: ResolutionOptions = {},
 ): Promise<void> {
 	const client = await pool.connect();
-	let batchId: string | undefined;
+	let batchId: string;
 	try {
 		await client.query("BEGIN");
-		const attempt = await client.query<PayoutAttemptForResolution>(
-			`SELECT batch_id, obligation_id, amount_minor, status
-			 FROM payout_attempts WHERE id = $1 FOR UPDATE`,
-			[attemptId],
+		batchId = await resolvePayoutAttemptInTransaction(
+			client,
+			attemptId,
+			result,
+			options,
 		);
-		const row = attempt.rows[0];
-		if (!row) {
-			throw new Error("Payout attempt not found.");
-		}
-		batchId = row.batch_id;
-		if (row.status !== result) {
-			await recordPayoutResolution(client, attemptId, row, result, returnCode);
-		}
 		await client.query("COMMIT");
 	} catch (error) {
 		await client.query("ROLLBACK");
@@ -244,14 +297,36 @@ export async function resolvePayoutAttempt(
 	} finally {
 		client.release();
 	}
-	if (batchId) await refreshBatchStatus(pool, batchId);
+	await refreshBatchStatus(pool, batchId);
 }
 
 export async function refreshBatchStatus(
 	pool: Pool,
 	batchId: string,
 ): Promise<void> {
-	await pool.query(
+	const client = await pool.connect();
+	try {
+		await client.query("BEGIN");
+		await refreshBatchStatusInTransaction(client, batchId);
+		await client.query("COMMIT");
+	} catch (error) {
+		await client.query("ROLLBACK");
+		throw error;
+	} finally {
+		client.release();
+	}
+}
+
+export async function refreshBatchStatusInTransaction(
+	client: PoolClient,
+	batchId: string,
+): Promise<void> {
+	// Read attempt statuses after any earlier refresh releases its batch lock.
+	await client.query(
+		"SELECT id FROM payout_batches WHERE id = $1 FOR NO KEY UPDATE",
+		[batchId],
+	);
+	await client.query(
 		`UPDATE payout_batches SET status = CASE
 		   WHEN EXISTS (
 		     SELECT 1 FROM payout_attempts

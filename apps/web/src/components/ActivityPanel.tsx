@@ -1,6 +1,7 @@
-import type { PayoutBatch } from "../types";
+import { useState } from "react";
 import { dateLabel } from "../lib/date";
 import { formatUsd } from "../lib/money";
+import type { PayoutBatch } from "../types";
 import { StatusPill } from "./StatusPill";
 
 export function ActivityPanel({
@@ -14,6 +15,10 @@ export function ActivityPanel({
 	busy: boolean;
 	onSync: (batchId: string) => void;
 }) {
+	const [olderBatchId, setOlderBatchId] = useState("");
+	const visibleBatches = batches.filter(
+		(batch, index) => index < 5 || (bankMode === "column" && batch.canSync),
+	);
 	return (
 		<article
 			className="panel activity-panel"
@@ -26,11 +31,11 @@ export function ActivityPanel({
 					<h2 id="activity-title">Recent payout activity</h2>
 					<p>Every attempt keeps its own status and provider reference.</p>
 				</div>
-				<span className="activity-count">{batches.length}</span>
+				<span className="activity-count">{visibleBatches.length}</span>
 			</div>
 			{batches.length ? (
 				<div className="activity-list">
-					{batches.slice(0, 5).map((batch) => (
+					{visibleBatches.map((batch) => (
 						<div className="activity-item" key={batch.id}>
 							<span className={`activity-icon ${activityTone(batch.status)}`}>
 								{activityGlyph(batch.status)}
@@ -48,6 +53,7 @@ export function ActivityPanel({
 								</span>
 								<small>
 									{dateLabel(batch.createdAt)}
+									{bankMode === "column" ? ` · Batch ${batch.id}` : ""}
 									{batch.attempts[0]?.providerTransferId
 										? ` · ${batch.attempts[0].providerTransferId}`
 										: ""}
@@ -56,7 +62,7 @@ export function ActivityPanel({
 							<div className="activity-side">
 								<strong>{batchAmount(batch)}</strong>
 								<StatusPill status={batch.status} />
-								{bankMode === "column" && batch.status === "processing" && (
+								{bankMode === "column" && batch.canSync && (
 									<button
 										type="button"
 										className="link-button"
@@ -76,6 +82,30 @@ export function ActivityPanel({
 					<strong>No payout activity yet</strong>
 					<p>Submitted payments will appear here.</p>
 				</div>
+			)}
+			{bankMode === "column" && (
+				<form
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (olderBatchId.trim()) onSync(olderBatchId.trim());
+					}}
+				>
+					<label>
+						Monitor an older batch by ID
+						<input
+							className="text-input"
+							value={olderBatchId}
+							onChange={(event) => setOlderBatchId(event.target.value)}
+						/>
+					</label>
+					<button
+						type="submit"
+						className="button outline small"
+						disabled={busy || !olderBatchId.trim()}
+					>
+						Sync older batch
+					</button>
+				</form>
 			)}
 		</article>
 	);

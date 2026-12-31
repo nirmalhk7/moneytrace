@@ -52,6 +52,7 @@ export async function verifyColumnSandboxConnection(
 		) {
 			throw new ColumnApiError(
 				`${error.message} This check requests a prenote. Confirm ACH prenotes are enabled for this Column sandbox platform; payment_related_info would change it into a remittance.`,
+				error.status,
 			);
 		}
 		throw error;

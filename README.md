@@ -3,8 +3,9 @@
 Money Trace is a local payout-operations console for a small contractor
 marketplace. It records a job’s gross amount, contractor allocations, and
 platform fee; approval creates payable obligations and a balanced journal.
-Operators can submit ACH payouts in replay mode or through a Column sandbox
-account, inspect each attempt, and manually retry returned payouts.
+Operators can model ACH payouts in replay mode, inspect each attempt, and
+manually retry returned payouts. The public site is a browser-only synthetic
+walkthrough.
 
 The reconciliation workspace imports Column `bank_account_transaction` JSON
 reports, compares provider transactions with payout attempts and ledger
@@ -33,6 +34,19 @@ port `3001`; it applies database migrations on startup. The included database
 starts with three sample contractors and $10,000 of prefunded cash and
 unallocated customer funds.
 
+The default local replay API has no operator authentication and its data is
+shared by all local clients. Keep it on loopback, use synthetic data only, and
+do not expose it or its database to untrusted users.
+
+For a local, token-gated replay, set `BANK_MODE=operator-replay` and set
+`OPERATOR_TOKEN` to a freshly generated 64-character lowercase hexadecimal
+value (for example, generate one with `openssl rand -hex 32`). Restart the
+server and enter the token in the local UI. It stays in browser memory for
+the current page; it is not a provider key. All local API routes require this
+bearer token in operator replay mode. Keep both the API and database on
+loopback; the token does not provide tenant isolation or make a shared
+database suitable for sensitive data. This mode makes no Column requests.
+
 The default `BANK_MODE=replay` uses no provider credentials. Create a draft job,
 review the contractor split and platform fee, approve it, select the resulting
 obligations, then submit them. Choose “Return this payout” to see a returned
@@ -40,6 +54,11 @@ attempt restore the payable while keeping the platform fee earned. Select the
 returned obligation and submit it again to create a new payout attempt.
 
 ## Demo walkthroughs
+
+Run `pnpm demo:column` after installing dependencies to open the standalone
+Payout case file. It runs entirely in the browser with synthetic
+fixtures. For the 90-second narration, local journal check, and provider
+capability coverage, see [the Column demo guide](docs/column-demo.md).
 
 Recorded walkthroughs: [payout operations](output/playwright/demo/money-trace-demo.webm)
 and [report reconciliation](output/playwright/demo/money-trace-reconciliation.webm).
@@ -114,44 +133,13 @@ the payout provider.
 
 ## Column sandbox
 
-The sandbox mode sends ACH credits through Column. Use a sandbox API key
-(`test_…`), a Column bank account ID, and a counterparty ID for each contractor.
-Set the values in `.env`:
-
-```dotenv
-BANK_MODE=column
-COLUMN_API_KEY=test_your_sandbox_key
-COLUMN_BANK_ACCOUNT_ID=bacc_your_sandbox_account
-COLUMN_SMOKE_COUNTERPARTY_ID=cpty_your_sandbox_counterparty
-```
-
-Restart the server, add each contractor’s `cpty_…` ID in “Contractor
-connections,” then submit a payout. The app stores a per-attempt idempotency key
-before submission. Click “Sync Column” on a processing batch to read the latest
-ACH transfer state; settled transfers close the payable, while returned
-transfers restore it for manual retry. No production keys or real-money mode
-are configured by this project.
-
-To verify sandbox authentication and ACH create/read access without moving
-funds, set `COLUMN_SMOKE_COUNTERPARTY_ID` to a sandbox counterparty and run
-`pnpm column:sandbox:smoke`. The command refuses keys without the `test_`
-prefix, creates a zero-dollar ACH prenote with a fresh idempotency key, then
-retrieves that transfer by ID. Column must have ACH prenotes enabled for the
-sandbox platform. Sandbox transfers persist in Column; the check does not
-settle or delete its prenote. If Column rejects it with a missing
-`payment_related_info` reason, confirm ACH prenotes are enabled for the sandbox
-platform. Adding that field changes the request into a zero-dollar remittance;
-the smoke check intentionally does not make that substitution. Column documents
-zero-dollar prenotes in its
-[ACH transfer API](https://docs.column.com/api/ach-transfer/create-an-ach-transfer/)
-and sandbox behavior in its [testing guide](https://docs.column.com/guides/sandbox-and-testing).
-
-If a request was sent but its response was lost, the attempt stays “unknown.”
-Choose “Recover same attempt” to submit again with its original
-`Idempotency-Key` and saved request details. Recovery is blocked when those
-details are absent or the attempt is 30 days old, because Column may expire
-idempotency keys after that period. Column documents this request key for ACH
-creation in its [idempotency guide](https://docs.column.com/working-with-the-api/idempotency/).
+Column-backed startup and the sandbox smoke command are temporarily disabled.
+The provider integration remains in the source and is covered by mocked tests,
+but this application does not yet provide authenticated operator controls or
+verify that selected entities are safe and isolated. Do not configure provider
+credentials in a public deployment. The hosted API rejects all requests and
+does not initialize a database or provider client. The public UI uses only
+synthetic, browser-local fixtures; it does not verify provider behavior.
 
 ## Tests and checks
 

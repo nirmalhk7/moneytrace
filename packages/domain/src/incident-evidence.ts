@@ -1,10 +1,13 @@
+import type { ColumnReturnReplay } from "./column-evidence";
+import { validateColumnReturnReplay } from "./verify-column-return";
+
 export type IncidentScenario =
 	| "lost_response"
 	| "missing_ledger"
 	| "late_return";
 
 export interface IncidentEvidence {
-	version: 1;
+	version: 1 | 2;
 	runId: string;
 	scenario: IncidentScenario;
 	source: "replay" | "column_sandbox";
@@ -18,6 +21,7 @@ export interface IncidentEvidence {
 		value: string;
 		transferId: string;
 	}>;
+	columnReplay?: ColumnReturnReplay;
 	requestKeys: string[];
 	attemptIds: string[];
 	transferIds: string[];
@@ -226,6 +230,31 @@ export function normalizeIncidentEvidence(
 			transferId:
 				transfers.get(observation.transferId) ?? observation.transferId,
 		})),
+		...(evidence.columnReplay && {
+			columnReplay: {
+				...evidence.columnReplay,
+				expected: {
+					...evidence.columnReplay.expected,
+					transferId:
+						transfers.get(evidence.columnReplay.expected.transferId) ??
+						evidence.columnReplay.expected.transferId,
+				},
+				deliveries: evidence.columnReplay.deliveries.map((delivery) => ({
+					...delivery,
+					event: {
+						...delivery.event,
+						transferId:
+							transfers.get(delivery.event.transferId) ??
+							delivery.event.transferId,
+					},
+				})),
+				report: evidence.columnReplay.report.map((row) => ({
+					...row,
+					transaction_id:
+						transfers.get(row.transaction_id) ?? row.transaction_id,
+				})),
+			},
+		}),
 		requestKeys: evidence.requestKeys.map((key) => keys.get(key) ?? key),
 		attemptIds: evidence.attemptIds.map((id) => attempts.get(id) ?? id),
 		transferIds: evidence.transferIds.map((id) => transfers.get(id) ?? id),
@@ -243,7 +272,10 @@ export function verifyIncidentEvidence(
 	evidence: IncidentEvidence,
 ): IncidentVerification {
 	const findings: string[] = [];
-	if (evidence.version !== 1) findings.push("Unsupported evidence version.");
+	if (evidence.version !== 1 && evidence.version !== 2)
+		findings.push("Unsupported evidence version.");
+	if (evidence.version === 2 && !evidence.columnReplay)
+		findings.push("Column replay evidence is required in version 2.");
 	if (!evidence.runId.trim()) findings.push("Run ID is required.");
 	if (
 		!isIntegerAmount(evidence.amountMinor) ||
@@ -274,5 +306,9 @@ export function verifyIncidentEvidence(
 		}
 	}
 	addScenarioFindings(evidence, findings);
+	if (evidence.columnReplay)
+		findings.push(
+			...validateColumnReturnReplay(evidence, evidence.columnReplay),
+		);
 	return { valid: findings.length === 0, findings };
 }

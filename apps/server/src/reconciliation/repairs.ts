@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 
 import { createBalancedJournal } from "@money-trace/domain";
-import { refreshBatchStatus } from "../payouts/store";
+import { refreshBatchStatusInTransaction } from "../payouts/store";
 
 interface RepairEvidenceRow {
 	attempt_id: string;
@@ -14,6 +14,7 @@ interface RepairEvidenceRow {
 	transaction_type: string;
 	transfer_id: string;
 	bank_account_id: string;
+	provider_mode: "replay" | "column" | null;
 }
 
 export async function repairSettledPayoutLedger(
@@ -21,6 +22,7 @@ export async function repairSettledPayoutLedger(
 	reportId: string,
 	rowNumber: number,
 	expectedBankAccountId?: string | undefined,
+	providerMode: "replay" | "column" = "replay",
 ): Promise<
 	| { repaired: true; transferId: string }
 	| { repaired: false; alreadyRepaired: true; transferId: string }
@@ -30,7 +32,7 @@ export async function repairSettledPayoutLedger(
 		await client.query("BEGIN");
 		const evidence = await client.query<RepairEvidenceRow>(
 			`SELECT pa.id AS attempt_id, pa.batch_id, pa.obligation_id,
-			        pa.status AS attempt_status, pa.amount_minor::text,
+			        pa.status AS attempt_status, pa.amount_minor::text, pa.provider_mode,
 			        sr.amount_minor::text AS report_amount_minor,
 			        sr.transaction_type, sr.transfer_id, sr.bank_account_id
 			 FROM settlement_reports sr
@@ -44,11 +46,27 @@ export async function repairSettledPayoutLedger(
 		if (!row) {
 			throw new Error("Report row does not match a known payout attempt.");
 		}
+		if (row.provider_mode !== providerMode) {
+			throw new Error(
+				"Payout provider mode does not match; inspect the original attempt manually.",
+			);
+		}
+		const disputed = await client.query(
+			`SELECT 1 FROM column_event_inbox WHERE transfer_id=$1 AND
+		 (disputed=true OR (disposition='review' AND event_type LIKE 'ach.outgoing_transfer.%'))
+		 UNION ALL SELECT 1 FROM column_event_conflicts WHERE transfer_id=$1
+		 UNION ALL SELECT 1 FROM column_evidence_lookup_reviews WHERE transfer_id=$1 LIMIT 1`,
+			[row.transfer_id],
+		);
+		if (disputed.rowCount)
+			throw new Error(
+				"Event evidence requires manual review before ledger repair.",
+			);
 
 		const duplicateRows = await client.query<{ count: string }>(
 			`SELECT count(*)::text AS count FROM settlement_reports
-			 WHERE report_id = $1 AND transfer_id = $2`,
-			[reportId, row.transfer_id],
+			 WHERE transfer_id = $1`,
+			[row.transfer_id],
 		);
 		if (duplicateRows.rows[0]?.count !== "1") {
 			throw new Error("Duplicate report rows cannot authorize ledger repair.");
@@ -80,49 +98,48 @@ export async function repairSettledPayoutLedger(
 			 WHERE source_type = 'payout_settled' AND source_id = $1`,
 			[row.attempt_id],
 		);
-		if (settledJournal.rowCount) {
-			await markPayoutSettled(client, row.attempt_id, row.obligation_id);
-			await client.query("COMMIT");
-			await refreshBatchStatus(pool, row.batch_id);
-			return {
-				repaired: false,
-				alreadyRepaired: true,
-				transferId: row.transfer_id,
-			};
-		}
-
-		const amount = BigInt(row.amount_minor);
-		const submittedJournal = await client.query<{ id: string }>(
-			`SELECT id FROM ledger_journals
-			 WHERE source_type = 'payout_submitted' AND source_id = $1`,
-			[row.attempt_id],
-		);
-		if (!submittedJournal.rowCount) {
-			await insertJournal(client, row.attempt_id, row.obligation_id, {
-				sourceType: "payout_submitted",
-				lines: [
-					{ account: "contractor_payable", debit: amount, credit: 0n },
-					{ account: "money_in_transit", debit: 0n, credit: amount },
-				],
-			});
-		}
-		await insertJournal(client, row.attempt_id, row.obligation_id, {
-			sourceType: "payout_settled",
-			lines: [
-				{ account: "money_in_transit", debit: amount, credit: 0n },
-				{ account: "bank_cash", debit: 0n, credit: amount },
-			],
-		});
+		const needsRepair = !settledJournal.rowCount;
+		if (needsRepair) await repairSettlementJournals(client, row);
 		await markPayoutSettled(client, row.attempt_id, row.obligation_id);
+		await refreshBatchStatusInTransaction(client, row.batch_id);
 		await client.query("COMMIT");
-		await refreshBatchStatus(pool, row.batch_id);
-		return { repaired: true, transferId: row.transfer_id };
+		return needsRepair
+			? { repaired: true, transferId: row.transfer_id }
+			: { repaired: false, alreadyRepaired: true, transferId: row.transfer_id };
 	} catch (error) {
 		await client.query("ROLLBACK");
 		throw error;
 	} finally {
 		client.release();
 	}
+}
+
+async function repairSettlementJournals(
+	client: PoolClient,
+	row: RepairEvidenceRow,
+): Promise<void> {
+	const amount = BigInt(row.amount_minor);
+	const submittedJournal = await client.query<{ id: string }>(
+		`SELECT id FROM ledger_journals
+		 WHERE source_type = 'payout_submitted' AND source_id = $1`,
+		[row.attempt_id],
+	);
+	if (!submittedJournal.rowCount) {
+		await insertJournal(client, row.attempt_id, row.obligation_id, {
+			sourceType: "payout_submitted",
+			lines: [
+				{ account: "contractor_payable", debit: amount, credit: 0n },
+				{ account: "money_in_transit", debit: 0n, credit: amount },
+			],
+		});
+	}
+	await insertJournal(client, row.attempt_id, row.obligation_id, {
+		sourceType: "payout_settled",
+		lines: [
+			{ account: "money_in_transit", debit: amount, credit: 0n },
+			{ account: "bank_cash", debit: 0n, credit: amount },
+		],
+	});
 }
 
 async function markPayoutSettled(

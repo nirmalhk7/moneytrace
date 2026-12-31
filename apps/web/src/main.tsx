@@ -1,20 +1,27 @@
+import { Theme } from "@radix-ui/themes";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Theme } from "@radix-ui/themes";
 
 import "@radix-ui/themes/styles.css";
 import "./styles.css";
-import { formatUsd } from "./lib/money";
-import { ActivityPanel } from "./components/ActivityPanel";
 import { ActionNotices } from "./components/ActionNotices";
+import { ActivityEvidencePanel } from "./components/ActivityEvidencePanel";
+import { ActivityPanel } from "./components/ActivityPanel";
+import { BucketReportAudit } from "./components/BucketReportAudit";
+import { ColumnBackfillPanel } from "./components/ColumnBackfillPanel";
+import { ColumnEvidenceLookup } from "./components/ColumnEvidenceLookup";
+import { ColumnEvidenceReplay } from "./components/ColumnEvidenceReplay";
 import { ContractorMappings } from "./components/ContractorMappings";
 import { FailureLabPanel } from "./components/FailureLabPanel";
 import { JobCreateForm } from "./components/JobCreateForm";
 import { JobsPanel } from "./components/JobsPanel";
 import { PayoutQueue } from "./components/PayoutQueue";
+import { PublicDemo } from "./components/PublicDemo";
 import { ReconciliationPanel } from "./components/ReconciliationPanel";
 import { useOperations } from "./hooks/useOperations";
-import { request } from "./lib/api";
+import { request, setOperatorToken } from "./lib/api";
+import { formatUsd } from "./lib/money";
+import { parseOverview } from "./lib/overview";
 import type { Overview } from "./types";
 
 const workspaceLinks = [
@@ -72,9 +79,11 @@ function WorkspaceNavigation() {
 }
 
 function App() {
+	const refreshSequence = useRef(0);
 	const [overview, setOverview] = useState<Overview | null>(null);
 	const [loadError, setLoadError] = useState("");
 	const [notice, setNotice] = useState("");
+	const [tokenInput, setTokenInput] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [selected, setSelected] = useState<string[]>([]);
 	const [replayOutcome, setReplayOutcome] = useState<"settled" | "returned">(
@@ -85,9 +94,17 @@ function App() {
 	);
 
 	const refresh = useCallback(async (): Promise<void> => {
+		const sequence = ++refreshSequence.current;
 		try {
 			const data = await request<Overview>("/api/overview");
-			setOverview(data);
+			if (sequence !== refreshSequence.current) return;
+			setOverview(parseOverview(data));
+			const due = new Set(
+				data.obligations
+					.filter(({ status }) => status === "due")
+					.map(({ id }) => id),
+			);
+			setSelected((current) => current.filter((id) => due.has(id)));
 			setLoadError("");
 			setMappingDrafts((current) =>
 				Object.fromEntries(
@@ -98,6 +115,7 @@ function App() {
 				),
 			);
 		} catch (error) {
+			if (sequence !== refreshSequence.current) return;
 			setLoadError(
 				error instanceof Error ? error.message : "Could not load operations.",
 			);
@@ -144,6 +162,29 @@ function App() {
 					<p role="alert">{loadError}</p>
 				) : (
 					<output>Connecting to the local ledger…</output>
+				)}
+				{loadError === "Operator authorization required." && (
+					<form
+						onSubmit={(event) => {
+							event.preventDefault();
+							setOperatorToken(tokenInput);
+							setTokenInput("");
+							void refresh();
+						}}
+					>
+						<label>
+							Local operator token{" "}
+							<input
+								type="password"
+								autoComplete="off"
+								value={tokenInput}
+								onChange={(event) => setTokenInput(event.currentTarget.value)}
+							/>
+						</label>
+						<button type="submit" className="button primary">
+							Unlock local replay
+						</button>
+					</form>
 				)}
 				{loadError && (
 					<button
@@ -320,6 +361,13 @@ function App() {
 							busy={busy}
 							onSync={(batchId) => void syncBatch(batchId)}
 						/>
+						{overview.bankMode === "column" && (
+							<>
+								<ColumnBackfillPanel />
+								<ColumnEvidenceLookup />
+								<ActivityEvidencePanel />
+							</>
+						)}
 						<ContractorMappings
 							bankMode={overview.bankMode}
 							contractors={overview.contractors}
@@ -337,6 +385,10 @@ function App() {
 
 					<FailureLabPanel enabled={overview.bankMode === "replay"} />
 					<ReconciliationPanel />
+					<BucketReportAudit />
+					<div className="panel">
+						<ColumnEvidenceReplay />
+					</div>
 
 					<footer className="page-footer">
 						<span>
@@ -360,6 +412,16 @@ if (!root) throw new Error("Missing app root.");
 
 createRoot(root).render(
 	<Theme accentColor="blue" grayColor="slate" radius="small" scaling="100%">
-		<App />
+		{import.meta.env.PROD ? (
+			<PublicDemo />
+		) : new URLSearchParams(window.location.search).get("demo") === "column" ? (
+			<main className="main-content column-evidence-demo">
+				<h1>Money Trace</h1>
+				<p>Public demo · synthetic data · no provider connection</p>
+				<ColumnEvidenceReplay fixtureOnly={import.meta.env.PROD} />
+			</main>
+		) : (
+			<App />
+		)}
 	</Theme>,
 );
