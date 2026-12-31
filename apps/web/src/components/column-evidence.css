@@ -42,6 +42,10 @@
 	min-width: 0;
 }
 
+.bucket-report-file {
+	max-width: 100%;
+}
+
 .column-evidence-result {
 	padding: 1rem;
 	border: 1px solid currentColor;

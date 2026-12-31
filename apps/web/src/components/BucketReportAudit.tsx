@@ -41,6 +41,7 @@ export function BucketReportAudit() {
 			<label>
 				Report JSON{" "}
 				<input
+					className="bucket-report-file"
 					type="file"
 					accept="application/json,.json"
 					onChange={(e) => {
