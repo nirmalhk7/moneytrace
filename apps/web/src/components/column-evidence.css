@@ -42,6 +42,10 @@
 	min-width: 0;
 }
 
+.bucket-report-file {
+	max-width: 100%;
+}
+
 .column-evidence-result {
 	padding: 1rem;
 	border: 1px solid currentColor;
@@ -60,6 +64,12 @@
 	width: min(100% - 2rem, 66rem);
 	margin: 2rem auto;
 	padding: 1.5rem;
+}
+
+.demo-guide-link {
+	color: var(--green-dark);
+	text-decoration: underline;
+	text-underline-offset: 0.15em;
 }
 
 .column-evidence-demo .column-evidence {

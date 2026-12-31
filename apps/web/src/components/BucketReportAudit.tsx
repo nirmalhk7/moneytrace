@@ -4,6 +4,7 @@ import {
 	useBucketReportAudit,
 } from "../hooks/useBucketReportAudit";
 import { downloadJson } from "../lib/download";
+import { DailySummaryDemo } from "./DailySummaryDemo";
 export function BucketReportAudit() {
 	const {
 		setFile,
@@ -40,6 +41,7 @@ export function BucketReportAudit() {
 			<label>
 				Report JSON{" "}
 				<input
+					className="bucket-report-file"
 					type="file"
 					accept="application/json,.json"
 					onChange={(e) => {
@@ -144,6 +146,7 @@ export function BucketReportAudit() {
 					{comparison && <BucketComparison comparison={comparison} />}
 				</div>
 			)}
+			<DailySummaryDemo />
 		</section>
 	);
 }

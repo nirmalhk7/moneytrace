@@ -7,12 +7,39 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta
       name="description"
-      content="Explain every contractor payout with a complete evidence trail."
+      content="Explore a synthetic contractor payout from approval to ACH return. Follow the ledger entries and reconcile the payout against a sample bank report."
     />
-    <title>Money Trace · Payout operations</title>
+    <title>Money Trace | Contractor Payout and ACH Reconciliation Demo</title>
+    <link rel="canonical" href="https://moneytrace.nirmalhk7.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Money Trace" />
+    <meta property="og:url" content="https://moneytrace.nirmalhk7.com/" />
+    <meta property="og:title" content="Money Trace | Contractor Payout and ACH Reconciliation Demo" />
+    <meta property="og:description" content="Follow a synthetic contractor payout, inspect its ledger entries, and reconcile a sample ACH return." />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Money Trace | Contractor Payout and ACH Reconciliation Demo" />
+    <meta name="twitter:description" content="Follow a synthetic contractor payout, inspect its ledger entries, and reconcile a sample ACH return." />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Money Trace",
+        "url": "https://moneytrace.nirmalhk7.com/",
+        "description": "Interactive demo of contractor payouts, ACH returns, and ledger reconciliation with synthetic data."
+      }
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="public-demo-theme" data-public-demo-fallback>
+        <main class="main-content column-evidence-demo">
+          <h1>Money Trace</h1>
+          <p>Public demo · synthetic data · no provider connection</p>
+          <p>Follow a contractor payout from approval to ACH return. Inspect the ledger entries and reconcile the payout against a sample bank report.</p>
+          <p><a class="demo-guide-link" href="https://github.com/nirmalhk7/moneytrace/blob/main/docs/column-demo.md">Read the payout walkthrough</a></p>
+        </main>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
