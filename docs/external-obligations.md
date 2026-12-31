@@ -80,3 +80,37 @@ preserves the count as well. Compare all 17 fields to see the differences
 across available, pending, locked and holding balances. Missing inputs,
 ambiguous timestamps and rolled-up activity leave the check unverified.
 Aggregate agreement cannot prove completeness or identify a payment.
+
+## Investigate a daily close
+
+Open **Review a daily close** after the public payout journey or below the
+operator's four-bucket audit. Choose **One-cent opening gap** and run the
+review. Filter to exceptions. The market account's $90 debit and return
+cancel. Its 17 current-day checks agree, yet yesterday closed at $1,000.01
+and today opened at $1,000.00. Follow the two summary row references.
+The reserve account has no transactions and unchanged balances.
+
+Choose **Missing offsetting pair** to see three differences despite an
+unchanged closing balance. **Truncated file** stops the review before
+account grouping. **Balanced day** restores agreement.
+
+Download the evidence and paste its entire JSON into the input area to
+recompute the review. A saved result must match the recomputation, including
+key order. This is a consistency check. Anyone can edit the original inputs.
+No file provenance, settlement, payment attribution or authorization is proved.
+
+The versioned Moneytrace input is a local fixture format. Use fictional data
+only. Start from a preset to edit the previous summary, today's summary and
+today's transaction report. Keep the report IDs distinct, dates consecutive,
+time zone identical, currency USD and all row fields and counts quoted.
+Include all accounts, one summary per account per day, and transaction
+rows in chronological order per account. Only prior closing balances are
+used from the previous day. Movement rows use UTC timestamps. On an active
+account the first running balance less its movement supplies the opening
+comparison. On an idle account the prior close supplies it.
+
+The [report metadata](https://docs.column.com/api/reporting/settlement-report-object/)
+and [report fields](https://docs.column.com/guides/reporting/) follow Column's
+documentation. Moneytrace groups rows locally and uses signed cents.
+The packet combines metadata and rows for replay. It is not a native
+provider response. No provider access, persistence or journal changes occur.

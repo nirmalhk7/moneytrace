@@ -1,0 +1,43 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import { reviewClose } from "../lib/close-review";
+import * as download from "../lib/download";
+import { PublicDemo } from "./PublicDemo";
+
+it("investigates and exports a daily exception from the public entry without fetching", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const fetchSpy = vi.spyOn(globalThis, "fetch");
+	const save = vi.spyOn(download, "downloadJson").mockImplementation(() => {});
+	const container = document.createElement("div");
+	const root = createRoot(container);
+	try {
+		await act(async () => root.render(<PublicDemo />));
+		const section = container.querySelector(".close-review");
+		if (!section) throw Error("Missing daily review");
+		const click = async (label: string) => {
+			const button = [...section.querySelectorAll("button")].find(
+				(item) => item.textContent === label,
+			);
+			if (!button) throw Error(label);
+			await act(async () => button.click());
+		};
+		await click("Run close review");
+		expect(section.textContent).toContain("1 of 2 accounts need review");
+		await click("Download close evidence");
+		const saved = save.mock.calls[0]?.[1];
+		expect(reviewClose(JSON.stringify(saved))).toEqual(saved);
+		await click("Truncated file");
+		expect(section.textContent).not.toContain("Download close evidence");
+		await click("Run close review");
+		expect(section.querySelector('[role="alert"]')?.textContent).toContain(
+			"row count",
+		);
+		expect(fetchSpy).not.toHaveBeenCalled();
+	} finally {
+		await act(async () => root.unmount());
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	}
+});

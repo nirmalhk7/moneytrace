@@ -4,6 +4,7 @@ import {
 	useBucketReportAudit,
 } from "../hooks/useBucketReportAudit";
 import { downloadJson } from "../lib/download";
+import { CloseReview } from "./CloseReview";
 import { DailySummaryDemo } from "./DailySummaryDemo";
 import { ReceivingNumberDemo } from "./ReceivingNumberDemo";
 export function BucketReportAudit() {
@@ -147,6 +148,7 @@ export function BucketReportAudit() {
 					{comparison && <BucketComparison comparison={comparison} />}
 				</div>
 			)}
+			<CloseReview />
 			<DailySummaryDemo />
 			<ReceivingNumberDemo />
 		</section>
