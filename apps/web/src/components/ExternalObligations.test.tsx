@@ -22,7 +22,21 @@ describe("exception case history", () => {
 							],
 						}
 					: {
-							evidence: [],
+							evidence: [
+								{
+									reportId: "aggregate-report",
+									rowNumber: 1,
+									bankAccountId: "bacc",
+									transferId: "acht-demo",
+									amountMinor: "-30000",
+									accountMatches: true,
+									otherCaseCount: 2,
+									otherCases: [
+										{ source: "another-source", externalId: "case" },
+										{ source: "synthetic", externalId: "split-case" },
+									],
+								},
+							],
 							dispositions: [
 								{
 									decision: "wait",
@@ -53,6 +67,10 @@ describe("exception case history", () => {
 			});
 			expect(container.textContent).toContain("Wait for evidence");
 			expect(container.textContent).toContain("Awaiting report");
+			expect(container.textContent).toContain("Account matches");
+			expect(container.textContent).toContain("Cited by 2 other cases");
+			expect(container.textContent).toContain("another-source · case");
+			expect(container.textContent).toContain("synthetic · split-case");
 			expect(container.textContent).toContain("Escalate");
 			expect(container.textContent).toContain("Account conflict");
 			await act(async () => {

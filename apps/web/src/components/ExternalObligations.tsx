@@ -6,9 +6,9 @@ import {
 	CaseActivityReview,
 } from "./CaseActivityReview";
 
-type ExternalObligation = {
-	source: string;
-	externalId: string;
+type CaseKey = { source: string; externalId: string };
+
+type ExternalObligation = CaseKey & {
 	bankAccountId: string;
 	beneficiaryReference: string;
 	amountMinor: string;
@@ -140,6 +140,8 @@ function useCaseActions(item: ExternalObligation) {
 			transferId: string | null;
 			amountMinor: string;
 			accountMatches: boolean;
+			otherCaseCount: number;
+			otherCases: CaseKey[];
 		}>
 	>([]);
 	const [revisions, setRevisions] = useState<ActivityRevision[]>([]);
@@ -274,12 +276,29 @@ function CaseActions({ item }: { item: ExternalObligation }) {
 				authorized.
 			</p>
 			{evidence.map((row) => (
-				<p key={JSON.stringify([row.reportId, row.rowNumber])}>
-					{row.reportId} row {row.rowNumber} ·{" "}
-					{row.transferId ?? "No transfer ID"} · {formatUsd(row.amountMinor)} ·{" "}
-					{row.bankAccountId} ·{" "}
-					{row.accountMatches ? "Account matches" : "Account conflict"}
-				</p>
+				<div key={JSON.stringify([row.reportId, row.rowNumber])}>
+					<p>
+						{row.reportId} row {row.rowNumber} ·{" "}
+						{row.transferId ?? "No transfer ID"} · {formatUsd(row.amountMinor)}{" "}
+						· {row.bankAccountId} ·{" "}
+						{row.accountMatches ? "Account matches" : "Account conflict"}
+					</p>
+					{row.otherCaseCount > 0 && (
+						<details>
+							<summary>
+								Cited by {row.otherCaseCount} other{" "}
+								{row.otherCaseCount === 1 ? "case" : "cases"}
+							</summary>
+							<ul>
+								{row.otherCases.map(({ source, externalId }) => (
+									<li key={JSON.stringify([source, externalId])}>
+										{source} · {externalId}
+									</li>
+								))}
+							</ul>
+						</details>
+					)}
+				</div>
 			))}
 			{item.source === "synthetic" && (
 				<CaseActivityReview

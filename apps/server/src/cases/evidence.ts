@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { parseBody } from "../parse-body";
 import {
@@ -146,46 +146,84 @@ function registerCaseExportRoute(app: FastifyInstance, pool: Pool) {
 		"/api/exception-cases/export",
 		async (request, reply) => {
 			const input = parseBody(z.object(caseKey), request.query);
-			const obligation = await pool.query(
-				`SELECT source, external_id AS "externalId", bank_account_id AS "bankAccountId",
+			const snapshot = await exportCase(pool, [input.source, input.externalId]);
+			if (!snapshot)
+				return reply.code(404).send({ error: "Obligation not found." });
+			return snapshot;
+		},
+	);
+}
+
+async function exportCase(pool: Pool, key: string[]) {
+	const client = await pool.connect();
+	let discard = false;
+	try {
+		await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+		const snapshot = await readCase(client, key);
+		await client.query("COMMIT");
+		return snapshot;
+	} catch (error) {
+		try {
+			await client.query("ROLLBACK");
+		} catch {
+			discard = true;
+		}
+		throw error;
+	} finally {
+		client.release(discard);
+	}
+}
+
+async function readCase(client: PoolClient, key: string[]) {
+	const obligation = await client.query(
+		`SELECT source, external_id AS "externalId", bank_account_id AS "bankAccountId",
 				 beneficiary_reference AS "beneficiaryReference", amount_minor::text AS "amountMinor", currency
 				 FROM external_obligations WHERE source=$1 AND external_id=$2`,
-				[input.source, input.externalId],
-			);
-			const row = obligation.rows[0];
-			if (!row) return reply.code(404).send({ error: "Obligation not found." });
-			const evidence = await pool.query(
-				`SELECT l.report_id AS "reportId", l.row_number AS "rowNumber",
+		key,
+	);
+	const row = obligation.rows[0];
+	if (!row) return null;
+	const evidence = await client.query(
+		`SELECT l.report_id AS "reportId", l.row_number AS "rowNumber",
 				 l.snapshot->>'bank_account_id' AS "bankAccountId", l.snapshot->>'transfer_id' AS "transferId",
 				 l.snapshot->>'transaction_type' AS "transactionType", l.snapshot->>'amount_minor' AS "amountMinor",
 				 l.snapshot->>'effective_at' AS "effectiveAt", l.snapshot->'payload' AS payload,
-				 (l.snapshot->>'bank_account_id' = o.bank_account_id) AS "accountMatches"
+				 (l.snapshot->>'bank_account_id' = o.bank_account_id) AS "accountMatches",
+				 count(other.source)::int AS "otherCaseCount",
+				 COALESCE(
+				   jsonb_agg(jsonb_build_object('source', other.source, 'externalId', other.external_id)
+				     ORDER BY other.source COLLATE "C", other.external_id COLLATE "C")
+				     FILTER (WHERE other.source IS NOT NULL),
+				   '[]'::jsonb
+				 ) AS "otherCases"
 				 FROM case_evidence_links l
 				 JOIN external_obligations o ON o.source=l.source AND o.external_id=l.external_id
-				 WHERE l.source=$1 AND l.external_id=$2 ORDER BY l.report_id, l.row_number`,
-				[input.source, input.externalId],
-			);
-			const dispositions = await pool.query(
-				`SELECT decision, note, created_at AS "createdAt", activity_revision_id::text AS "activityRevisionId"
-				 FROM case_dispositions WHERE source=$1 AND external_id=$2 ORDER BY id`,
-				[input.source, input.externalId],
-			);
-			const activity = await pool.query(
-				`SELECT id::text AS "revisionId", fixture, snapshot FROM case_activity_reviews
-				 WHERE source=$1 AND external_id=$2 ORDER BY id`,
-				[input.source, input.externalId],
-			);
-			return {
-				version: 2,
-				obligation: row,
-				status: "unresolved",
-				payoutAuthorized: false,
-				reason:
-					"Evidence links are operator supplied. Funding, attempt, and ledger account scope are unverified.",
-				evidence: evidence.rows,
-				dispositions: dispositions.rows,
-				activity: activity.rows,
-			};
-		},
+				 LEFT JOIN case_evidence_links other ON other.report_id=l.report_id AND other.row_number=l.row_number
+				   AND (other.source, other.external_id) <> (l.source, l.external_id)
+				 WHERE l.source=$1 AND l.external_id=$2
+				 GROUP BY l.source, l.external_id, l.report_id, l.row_number, o.bank_account_id
+				 ORDER BY l.report_id, l.row_number`,
+		key,
 	);
+	const dispositions = await client.query(
+		`SELECT decision, note, created_at AS "createdAt", activity_revision_id::text AS "activityRevisionId"
+				 FROM case_dispositions WHERE source=$1 AND external_id=$2 ORDER BY id`,
+		key,
+	);
+	const activity = await client.query(
+		`SELECT id::text AS "revisionId", fixture, snapshot FROM case_activity_reviews
+				 WHERE source=$1 AND external_id=$2 ORDER BY id`,
+		key,
+	);
+	return {
+		version: 2,
+		obligation: row,
+		status: "unresolved",
+		payoutAuthorized: false,
+		reason:
+			"Evidence links are operator supplied. Funding, attempt, and ledger account scope are unverified.",
+		evidence: evidence.rows,
+		dispositions: dispositions.rows,
+		activity: activity.rows,
+	};
 }

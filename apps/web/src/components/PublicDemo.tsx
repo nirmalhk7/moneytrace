@@ -1,6 +1,7 @@
 import { AccountReportDemo } from "./AccountReportDemo";
 import { BookHoldDemo } from "./BookHoldDemo";
 import { ColumnEvidenceReplay } from "./ColumnEvidenceReplay";
+import { DailySummaryDemo } from "./DailySummaryDemo";
 import { FixtureJobConsole } from "./FixtureJobConsole";
 import { HeldAchDemo } from "./HeldAchDemo";
 import { InboundAchDemo } from "./InboundAchDemo";
@@ -49,6 +50,7 @@ export function PublicDemo() {
 			<InboundAchDemo />
 			<BookHoldDemo />
 			<AccountReportDemo />
+			<DailySummaryDemo />
 		</main>
 	);
 }

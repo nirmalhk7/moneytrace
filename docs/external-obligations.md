@@ -33,6 +33,12 @@ journal lines. Establishing payout eligibility requires a transactional
 account-scoped funding, reservation, attempt and journal design across every
 payout entry point. Global ledger balances cannot establish it.
 
+Each export reads the obligation, report links, notes and activity in one
+read-only database snapshot. Refresh after a concurrent update to see the
+new revision. Expand a shared citation to see the other source and external
+ID pairs that cite the same report ID and row number. A split can legitimately
+use one row for several obligations. The count makes no allocation decision.
+
 The public demo reuses the existing synthetic $90 settlement and late-return
 case. Its funding attribution and replacement payout are unknown. It makes no
 API calls and does not authorize a payout. See
@@ -59,3 +65,18 @@ for the same revision returns the existing result. Selecting a different
 revision preserves the earlier decision. Activity review uses generated test
 data and makes zero provider requests. Running balances are included for
 context. Funding attribution remains unknown.
+
+## Compare a synthetic reporting day
+
+Open **Compare a synthetic daily summary** in the public demo or below the
+local balance audit. The example uses its own synthetic rows, independently
+specified summary and opening amounts. It never reads an uploaded file.
+The reporting date and time zone travel with the summary fixture. In this
+model credits are positive and debits are negative, in cents.
+
+Omitting a debit and matching return preserves the closing balance but
+changes the transaction count and both signed totals. Changing both amounts
+preserves the count as well. Compare all 17 fields to see the differences
+across available, pending, locked and holding balances. Missing inputs,
+ambiguous timestamps and rolled-up activity leave the check unverified.
+Aggregate agreement cannot prove completeness or identify a payment.
