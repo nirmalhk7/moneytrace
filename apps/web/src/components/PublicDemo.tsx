@@ -1,5 +1,6 @@
 import { AccountReportDemo } from "./AccountReportDemo";
 import { BookHoldDemo } from "./BookHoldDemo";
+import { CloseReview } from "./CloseReview";
 import { ColumnEvidenceReplay } from "./ColumnEvidenceReplay";
 import { DailySummaryDemo } from "./DailySummaryDemo";
 import { FixtureJobConsole } from "./FixtureJobConsole";
@@ -32,6 +33,7 @@ export function PublicDemo() {
 				</a>
 			</p>
 			<SyntheticPayoutJourney />
+			<CloseReview />
 			<FixtureJobConsole />
 			<SyntheticBatchDemo />
 			<SyntheticRepairLab />

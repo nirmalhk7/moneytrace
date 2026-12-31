@@ -1,0 +1,47 @@
+.close-review {
+	margin: 1.5rem 0;
+	padding: clamp(.75rem, 3vw, 1.5rem);
+	border: 1px solid var(--control-line);
+	border-radius: 12px;
+	background: white;
+	overflow-wrap: anywhere;
+}
+.close-review summary {
+	cursor: pointer;
+	font-weight: 700;
+}
+.close-review details,
+.close-review p {
+	margin: .85rem 0;
+}
+.close-review textarea {
+	width: 100%;
+	margin-bottom: .75rem;
+	font: .875rem monospace;
+}
+.close-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .5rem;
+}
+.close-review output {
+	display: block;
+	font-weight: 700;
+}
+.close-account {
+	border-top: 1px solid var(--line);
+	padding-top: .75rem;
+}
+.close-review .close-issue,
+.close-review [role="alert"] {
+	color: #8b350a;
+	font-weight: 700;
+}
+.close-review caption {
+	text-align: left;
+	padding: .75rem 0;
+}
+.close-actions .button[aria-pressed="true"] {
+	background: #174c39;
+	color: white;
+}

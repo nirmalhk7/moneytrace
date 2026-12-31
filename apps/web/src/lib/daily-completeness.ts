@@ -57,19 +57,23 @@ type Row = Record<string, string | number> & {
 function validateDay(rows: Row[], date: string, timeZone: string) {
 	// Compare local calendar dates, including both occurrences of a repeated hour.
 	const formatter = new Intl.DateTimeFormat("sv-SE", { timeZone });
-	for (const row of rows) {
+	for (const [index, row] of rows.entries()) {
 		const instant = new Date(row.effective_at_utc);
 		if (
 			instant.toISOString().slice(0, 19) !==
 				row.effective_at_utc.slice(0, 19) ||
 			formatter.format(instant) !== date
 		)
-			throw new Error("A report row falls outside the selected reporting day.");
+			throw new Error(
+				`Row ${index + 1} falls outside the selected reporting day.`,
+			);
 		if (
 			row.transaction_id.startsWith("tbat_") ||
 			/batch|rolled[._ -]?up/i.test(row.transaction_type)
 		)
-			throw new Error("Rolled-up transactions require individual report rows.");
+			throw new Error(
+				`Row ${index + 1}: Rolled-up transactions require individual report rows.`,
+			);
 	}
 }
 
@@ -99,7 +103,10 @@ function bucketChecks(
 }
 
 // Agreement only compares aggregates. It cannot identify or authorize a payout.
-export function auditDailyCompleteness(input: Input): DailyCompleteness {
+export function auditDailyCompleteness(
+	input: Input,
+	completeAccountGroup = false,
+): DailyCompleteness {
 	try {
 		if (!input.summary.trim() || !input.report.trim())
 			throw new Error(
@@ -108,13 +115,21 @@ export function auditDailyCompleteness(input: Input): DailyCompleteness {
 		const summary = readSummary(input);
 		// The bucket audit validates amounts, ordering and running balances. The
 		// exact reporting day is checked in the selected zone after UTC parsing.
-		const audit = auditBucketReport(
-			input.report,
-			input.account,
-			"0001-01-01T00:00:00Z",
-			"9999-12-31T23:59:59Z",
-			input.opening,
-		);
+		const audit =
+			completeAccountGroup && input.report === "[]"
+				? {
+						rows: 0,
+						opening: input.opening,
+						closing: input.opening,
+						issues: [],
+					}
+				: auditBucketReport(
+						input.report,
+						input.account,
+						"0001-01-01T00:00:00Z",
+						"9999-12-31T23:59:59Z",
+						input.opening,
+					);
 		if (audit.issues.length)
 			return { status: "unverified", issues: audit.issues, checks: [] };
 		const rows: Row[] = JSON.parse(input.report);
