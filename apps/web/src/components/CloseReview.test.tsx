@@ -121,7 +121,7 @@ it("investigates and exports a daily exception from the public entry without fet
 			"Receiving directory ignored for 2026-03-08",
 		);
 		for (const registry of [undefined, empty]) {
-			await runPacket(closeText({ ...quiet, registry }));
+			await runPacket(closeText(registry ? { ...quiet, registry } : quiet));
 			expect(section.textContent).not.toContain("Receiving directory ignored");
 		}
 		await click("Truncated file");
