@@ -12,6 +12,7 @@ export type {
 	IncidentVerification,
 } from "./incident-evidence";
 export { reconcileSettlement } from "./reconciliation";
+export { isReportTimestamp, parseReportJson } from "./report-json";
 export type {
 	ExpectedTransfer,
 	ReconciliationClassification,

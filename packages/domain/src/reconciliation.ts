@@ -1,3 +1,5 @@
+import { returnedEvent, settledEvent } from "./column-evidence";
+
 export interface ExpectedTransfer {
 	transferId: string;
 	amountMinor: string;
@@ -20,7 +22,8 @@ export type ReconciliationClassification =
 	| "missing_ledger_entry"
 	| "missing_bank_transaction"
 	| "duplicate_report_transaction"
-	| "amount_mismatch";
+	| "amount_mismatch"
+	| "unexpected_transaction_type";
 
 export interface ReconciliationFinding {
 	transactionId: string;
@@ -42,14 +45,12 @@ export function reconcileSettlement(
 	for (const transactions of groupTransactions(report).values()) {
 		const transaction = transactions[0];
 		if (!transaction) continue;
-		for (const finding of classifyReportGroup(
-			transaction,
-			transactions,
-			expectedById,
-		)) {
-			findings.push(finding);
-		}
-		if (expectedById.has(transaction.transactionId)) {
+		const transfer = expectedById.get(transaction.transactionId);
+		findings.push(...classifyReportGroup(transaction, transactions, transfer));
+		if (
+			transfer &&
+			describesExpectedStage(transaction.transactionType, transfer)
+		) {
 			observedTransferIds.add(transaction.transactionId);
 		}
 	}
@@ -59,7 +60,10 @@ export function reconcileSettlement(
 	return findings.sort(
 		(left, right) =>
 			left.transactionId.localeCompare(right.transactionId) ||
-			left.classification.localeCompare(right.classification),
+			left.classification.localeCompare(right.classification) ||
+			(left.observedAmountMinor ?? "").localeCompare(
+				right.observedAmountMinor ?? "",
+			),
 	);
 }
 
@@ -79,84 +83,77 @@ function groupTransactions(
 function classifyReportGroup(
 	transaction: ReportTransaction,
 	transactions: readonly ReportTransaction[],
-	expected: ReadonlyMap<string, ExpectedTransfer>,
+	transfer: ExpectedTransfer | undefined,
 ): ReconciliationFinding[] {
-	const transfer = expected.get(transaction.transactionId);
-	const findings: ReconciliationFinding[] = [];
-	if (transactions.length > 1) {
-		findings.push({
+	const classified = [
+		...new Set(transactions.map((row) => row.amountMinor)),
+	].map((amountMinor) =>
+		classifyTransaction({ ...transaction, amountMinor }, transfer),
+	);
+	if (transactions.length === 1) return classified;
+
+	// Conflicting copies cannot establish a match, even when one amount is right.
+	const mismatches = classified.filter(
+		(row) => row.classification === "amount_mismatch",
+	);
+	return [
+		{
 			transactionId: transaction.transactionId,
 			classification: "duplicate_report_transaction",
 			duplicateCount: transactions.length,
-		});
-	}
-	if (!transfer) {
-		findings.push({
-			transactionId: transaction.transactionId,
-			classification: "untracked_transaction",
-			observedAmountMinor: transaction.amountMinor,
-		});
-		return findings;
-	}
-
-	const first = classifyKnownTransfer(transaction, transfer);
-	if (transactions.length === 1) return [first];
-
-	// A matching row must not hide contradictory amounts in the same group.
-	const seen = new Set<string>();
-	const duplicateOnly = findings.length;
-	for (const row of transactions) {
-		if (seen.has(row.amountMinor)) continue;
-		seen.add(row.amountMinor);
-		const finding =
-			row === transaction ? first : classifyKnownTransfer(row, transfer);
-		if (finding.classification === "amount_mismatch") findings.push(finding);
-	}
-	if (findings.length === duplicateOnly) findings.push(first);
-	return findings;
+		},
+		...(mismatches.length ? mismatches : classified),
+	];
 }
 
-function classifyKnownTransfer(
-	transaction: ReportTransaction,
+function describesExpectedStage(
+	type: string,
 	transfer: ExpectedTransfer,
+): boolean {
+	if (transfer.status === "settled") return type === settledEvent;
+	if (transfer.status === "returned") return type === returnedEvent;
+	return type === settledEvent || type === returnedEvent;
+}
+
+function classifyTransaction(
+	transaction: ReportTransaction,
+	transfer: ExpectedTransfer | undefined,
 ): ReconciliationFinding {
-	const resultBase = {
+	const base = {
 		transactionId: transaction.transactionId,
-		expectedAmountMinor: transfer.amountMinor,
 		observedAmountMinor: transaction.amountMinor,
 	};
-	const observedAmount = BigInt(transaction.amountMinor);
-	const expectedAmount = BigInt(transfer.amountMinor);
-	const comparisonAmount =
-		transaction.transactionType === "ach.outgoing_transfer.settled"
-			? -observedAmount
-			: absolute(observedAmount);
-	if (comparisonAmount !== expectedAmount) {
-		return { ...resultBase, classification: "amount_mismatch" };
+	if (!transfer) return { ...base, classification: "untracked_transaction" };
+
+	const result = { ...base, expectedAmountMinor: transfer.amountMinor };
+	const isReturn = transaction.transactionType === returnedEvent;
+	const settledBefore =
+		transfer.status === "settled" || transfer.settlementLedgerEntryPresent;
+	if (
+		!isReturn &&
+		(transaction.transactionType !== settledEvent ||
+			(transfer.status === "returned" && !settledBefore))
+	) {
+		return { ...result, classification: "unexpected_transaction_type" };
 	}
-	if (isReturned(transaction.transactionType)) {
-		return {
-			...resultBase,
-			classification: transfer.returnLedgerEntryPresent
-				? "returned"
-				: "missing_ledger_entry",
-		};
+
+	// Preserve the pre-settlement return report convention. A return after a
+	// settlement reverses its bank debit and therefore needs a positive amount.
+	const expected = BigInt(transfer.amountMinor);
+	const signedExpected = isReturn && settledBefore ? expected : -expected;
+	if (BigInt(transaction.amountMinor) !== signedExpected) {
+		return { ...result, classification: "amount_mismatch" };
 	}
-	if (isSettled(transaction.transactionType)) {
-		return {
-			...resultBase,
-			classification: transfer.settlementLedgerEntryPresent
-				? "matched"
-				: "missing_ledger_entry",
-		};
-	}
-	if (transfer.status === "submitted") {
-		return { ...resultBase, classification: "pending" };
-	}
+
+	const journalPresent = isReturn
+		? transfer.returnLedgerEntryPresent
+		: transfer.settlementLedgerEntryPresent;
 	return {
-		...resultBase,
-		classification: transfer.settlementLedgerEntryPresent
-			? "matched"
+		...result,
+		classification: journalPresent
+			? isReturn
+				? "returned"
+				: "matched"
 			: "missing_ledger_entry",
 	};
 }
@@ -175,16 +172,4 @@ function classifyMissingTransfers(
 					? "pending"
 					: "missing_bank_transaction",
 		}));
-}
-
-function absolute(value: bigint): bigint {
-	return value < 0n ? -value : value;
-}
-
-function isReturned(transactionType: string): boolean {
-	return transactionType.toLowerCase().includes("returned");
-}
-
-function isSettled(transactionType: string): boolean {
-	return transactionType.toLowerCase().includes("settled");
 }

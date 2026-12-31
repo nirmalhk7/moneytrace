@@ -22,10 +22,8 @@ import {
 } from "./payouts/submissions";
 import { receiveReplayEvent } from "./reconciliation/events";
 import { repairSettledPayoutLedger } from "./reconciliation/repairs";
-import {
-	getReconciliation,
-	importSettlementReport,
-} from "./reconciliation/store";
+import { registerReportImport } from "./reconciliation/report-import";
+import { getReconciliation } from "./reconciliation/store";
 
 export interface AppConfig {
 	operatorToken?: string | undefined;
@@ -55,33 +53,6 @@ const payoutBatchSchema = z.object({
 });
 
 const resolveSchema = z.object({ result: z.enum(["settled", "returned"]) });
-
-const reportAmountSchema = z.union([
-	z.string().regex(/^-?\d+$/),
-	z
-		.number()
-		.int()
-		.refine(Number.isSafeInteger, "Column amount must be an exact integer.")
-		.transform(String),
-]);
-
-const settlementReportSchema = z.object({
-	reportId: z.string().trim().min(1).max(160),
-	rows: z
-		.array(
-			z.object({
-				effective_at: z
-					.string()
-					.refine((value) => !Number.isNaN(Date.parse(value))),
-				bank_account_id: z.string().min(1).max(160),
-				transaction_id: z.string().min(1).max(160),
-				transaction_type: z.string().min(1).max(160),
-				currency: z.literal("USD"),
-				available_amount: reportAmountSchema,
-			}),
-		)
-		.min(1),
-});
 
 const ledgerRepairSchema = z.object({
 	reportId: z.string().trim().min(1).max(160),
@@ -450,20 +421,7 @@ function registerReconciliationRoutes(
 	pool: Pool,
 	config: AppConfig,
 ): void {
-	app.post("/api/reconciliation/reports", async (request, reply) => {
-		const body = parseBody(settlementReportSchema, request.body);
-		const importedRows = await importSettlementReport(
-			pool,
-			body.reportId,
-			body.rows.map((row) => ({
-				...row,
-				available_amount: String(row.available_amount),
-			})),
-		);
-		return reply
-			.status(importedRows > 0 ? 201 : 200)
-			.send({ reportId: body.reportId, importedRows });
-	});
+	registerReportImport(app, pool);
 
 	app.get<{ Querystring: { reportId?: string } }>(
 		"/api/reconciliation",
