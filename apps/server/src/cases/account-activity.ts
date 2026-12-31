@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const activityFixture = z.enum([
 	"debit-only",
+	"wrong-account-return",
 	"late-return",
 	"partial-pages",
 	"rolled-up",
@@ -70,17 +71,20 @@ export function syntheticActivity(
 		kind: "batch",
 	};
 	const posting = fixture === "rolled-up" ? batch : debit;
+	const wrongReturn = {
+		...returned,
+		id: "lent_synthetic_other_return",
+		bankAccountId: otherAccount.bankAccountId,
+	};
+	let pages: Posting[][] = [[posting, otherAccount]];
+	if (fixture === "late-return") pages.unshift([returned, posting]);
+	if (fixture === "wrong-account-return")
+		pages = [[wrongReturn], [wrongReturn, debit]];
 	return {
 		expected,
 		window: { from: "2026-01-01T00:00:00Z", to: "2026-01-04T00:00:00Z" },
 		pagesExhausted: fixture !== "partial-pages",
-		pages:
-			fixture === "late-return"
-				? [
-						[returned, posting],
-						[posting, otherAccount],
-					]
-				: [[posting, otherAccount]],
+		pages,
 	};
 }
 

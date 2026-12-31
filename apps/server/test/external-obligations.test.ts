@@ -204,6 +204,73 @@ describe("external obligation import", () => {
 			"append-only",
 		);
 	});
+	it("keeps the wrong-account return separate from a corrected review", async () => {
+		const key = { source: "synthetic", externalId: "return-correction" };
+		const post = (url: string, data: object) =>
+			app.inject({ method: "POST", url, payload: { ...key, ...data } });
+		const review = (fixture: string) =>
+			post("/api/exception-cases/activity", { fixture });
+		const readCase = async () =>
+			(
+				await app.inject(
+					`/api/exception-cases/export?${new URLSearchParams(key)}`,
+				)
+			).json();
+		await post("/api/external-obligations", {
+			bankAccountId: "bacc-original",
+			beneficiaryReference: "recipient",
+			amountMinor: "9000",
+			currency: "USD",
+		});
+		const wrong = await review("wrong-account-return");
+		expect(wrong.statusCode).toBe(201);
+		const revision = wrong.json().revisionId;
+		const decision = await post("/api/exception-cases/dispositions", {
+			activityRevisionId: revision,
+			decision: "escalate",
+			note: "Return belongs to another account",
+		});
+		expect(decision.statusCode).toBe(201);
+		const original = await readCase();
+		expect(original.activity[0].snapshot.result).toMatchObject({
+			reason: "awaiting-return",
+			duplicateCount: 1,
+			postings: [
+				{
+					finding: "different-account",
+					posting: {
+						kind: "return",
+						amountMinor: "9000",
+						bankAccountId: "bacc-original-other",
+					},
+				},
+				{
+					finding: "consistent",
+					posting: { kind: "debit", amountMinor: "-9000" },
+				},
+			],
+		});
+		const corrections = await Promise.all([
+			review("late-return"),
+			review("late-return"),
+		]);
+		expect(corrections.map((r) => r.statusCode).sort()).toEqual([200, 201]);
+		expect((await review("wrong-account-return")).json().revisionId).toBe(
+			revision,
+		);
+		const updated = await readCase();
+		expect(updated.activity).toHaveLength(2);
+		expect(updated.activity[0]).toEqual(original.activity[0]);
+		expect(updated.activity[1].snapshot.result.reason).toBe(
+			"debit-and-return-observed",
+		);
+		expect(updated.dispositions).toEqual(original.dispositions);
+		expect(updated.dispositions[0].activityRevisionId).toBe(revision);
+		expect(updated).toMatchObject({
+			status: "unresolved",
+			payoutAuthorized: false,
+		});
+	});
 	it("exports replayable activity revisions and deduplicates disposition retries", async () => {
 		const key = { source: "synthetic", externalId: "activity-case" };
 		const post = (url: string, payload: object) =>
