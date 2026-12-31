@@ -10,6 +10,44 @@ import { SyntheticPreflight } from "./SyntheticPreflight";
 import { TargetedReturnDemo } from "./TargetedReturnDemo";
 
 describe("synthetic operator workflows", () => {
+	it("evaluates nine Positive Pay scenarios without changing the manual replay", async () => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		const container = document.createElement("div");
+		const root = createRoot(container);
+		try {
+			await act(async () => root.render(<InboundAchDemo />));
+			const preview = container.querySelector("#positive-pay-preview");
+			const select = preview?.querySelector("select");
+			if (!preview || !select) throw new Error("Missing Positive Pay preview");
+			for (const [scenario, result] of [
+				["ceiling-match", "Rule matched"],
+				["ceiling-over", "Automatic return preview"],
+				["wrong-company", "Automatic return preview"],
+				["no-rules", "Outside evaluation: no rules on this account"],
+				["credit", "Outside evaluation: incoming credit"],
+				["exact-match", "Rule matched"],
+				["exact-under", "Automatic return preview"],
+				["any-amount", "Rule matched"],
+				["other-account", "Automatic return preview"],
+			] as const) {
+				await act(async () => {
+					select.value = scenario;
+					select.dispatchEvent(new Event("change", { bubbles: true }));
+				});
+				expect(preview.querySelector("output")?.textContent).toBe(result);
+				expect(container.textContent).toContain(
+					"Modeled credit: scheduled · balance $100.00",
+				);
+			}
+			expect(fetchSpy).not.toHaveBeenCalled();
+		} finally {
+			await act(async () => root.unmount());
+			fetchSpy.mockRestore();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("models inbound outcomes, partial book clear, report differences, and targeted return evidence without network access", async () => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		const fetchSpy = vi.spyOn(globalThis, "fetch");
