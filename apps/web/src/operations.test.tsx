@@ -158,7 +158,7 @@ describe("operations console", () => {
 
 	it("removes a selected payout after its state becomes unknown", async () => {
 		const checkbox = document.querySelector<HTMLInputElement>(
-			'input[aria-label="Select Demo Contractor payout"]',
+			'input[aria-label="Select Demo Contractor payout for Fixture job"]',
 		);
 		await act(async () => checkbox?.click());
 		expect(button("Submit").disabled).toBe(false);

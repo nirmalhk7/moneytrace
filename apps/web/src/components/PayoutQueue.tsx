@@ -50,11 +50,15 @@ export function PayoutQueue({
 	}
 
 	return (
-		<section className="panel payouts-panel" id="payouts">
+		<section
+			className="panel payouts-panel"
+			id="payouts"
+			tabIndex={-1}
+			aria-labelledby="payouts-title"
+		>
 			<div className="panel-heading payout-heading">
 				<div>
-					<div className="section-kicker">PAYMENT OPERATIONS</div>
-					<h2>Contractor payout queue</h2>
+					<h2 id="payouts-title">Contractor payout queue</h2>
 					<p>
 						Choose due obligations to send. Returned payments require a
 						deliberate retry.
@@ -91,58 +95,66 @@ export function PayoutQueue({
 					</button>
 				</div>
 			</div>
-			<div className="table-wrap">
-				<table>
-					<thead>
-						<tr>
-							<th className="check-cell">
-								<input
-									type="checkbox"
-									aria-label="Select due payouts"
-									checked={allDueSelected}
-									onChange={(event) =>
-										onSelectionChange(
-											event.target.checked ? due.map((item) => item.id) : [],
-										)
-									}
-								/>
-							</th>
-							<th>CONTRACTOR</th>
-							<th>JOB</th>
-							<th>AMOUNT</th>
-							<th>STATUS</th>
-							<th>UPDATED</th>
-							<th />
-						</tr>
-					</thead>
-					<tbody>
-						{obligations.map((obligation) => (
-							<ObligationRow
-								key={obligation.id}
-								obligation={obligation}
-								selected={selected.includes(obligation.id)}
-								busy={busy}
-								bankMode={bankMode}
-								onToggle={(checked) => toggleObligation(obligation, checked)}
-								onRetry={() => onRetry(obligation.id)}
-								onRecover={onRecover}
-								onSimulateLoss={() => onSimulateLoss(obligation.id)}
-								onSimulateMissingLedger={() =>
-									onSimulateMissingLedger(obligation.id)
-								}
-								onResolve={onResolve}
-							/>
-						))}
-						{obligations.length === 0 && (
-							<tr>
-								<td className="table-empty" colSpan={7}>
-									<span>✓</span> All approved contractor obligations are paid.
-								</td>
-							</tr>
-						)}
-					</tbody>
-				</table>
-			</div>
+			{obligations.length ? (
+				<>
+					<p className="table-scroll-hint">
+						Scroll across to see payout details and actions.
+					</p>
+					{/* biome-ignore lint/a11y/noNoninteractiveTabindex: The horizontal scroll region must be keyboard-focusable. */}
+					<section className="table-wrap" tabIndex={0} aria-label="Payouts">
+						<table>
+							<thead>
+								<tr>
+									<th className="check-cell">
+										<input
+											type="checkbox"
+											aria-label="Select due payouts"
+											checked={allDueSelected}
+											disabled={due.length === 0}
+											onChange={(event) =>
+												onSelectionChange(
+													event.target.checked
+														? due.map((item) => item.id)
+														: [],
+												)
+											}
+										/>
+									</th>
+									<th>CONTRACTOR</th>
+									<th>AMOUNT</th>
+									<th>STATUS</th>
+									<th>JOB</th>
+									<th>UPDATED</th>
+									<th scope="col">Actions</th>
+								</tr>
+							</thead>
+							<tbody>
+								{obligations.map((obligation) => (
+									<ObligationRow
+										key={obligation.id}
+										obligation={obligation}
+										selected={selected.includes(obligation.id)}
+										busy={busy}
+										bankMode={bankMode}
+										onToggle={(checked) =>
+											toggleObligation(obligation, checked)
+										}
+										onRetry={() => onRetry(obligation.id)}
+										onRecover={onRecover}
+										onSimulateLoss={() => onSimulateLoss(obligation.id)}
+										onSimulateMissingLedger={() =>
+											onSimulateMissingLedger(obligation.id)
+										}
+										onResolve={onResolve}
+									/>
+								))}
+							</tbody>
+						</table>
+					</section>
+				</>
+			) : (
+				<p className="table-empty-message">No open payout obligations.</p>
+			)}
 			<div className="table-footer">
 				<span>
 					Showing {obligations.length} open obligation
@@ -187,7 +199,7 @@ function ObligationRow({
 				{obligation.status === "due" ? (
 					<input
 						type="checkbox"
-						aria-label={`Select ${obligation.contractorName} payout`}
+						aria-label={`Select ${obligation.contractorName} payout for ${obligation.jobTitle}`}
 						checked={selected}
 						onChange={(event) => onToggle(event.target.checked)}
 					/>
@@ -204,10 +216,6 @@ function ObligationRow({
 				</div>
 			</td>
 			<td>
-				<span className="table-main">{obligation.jobTitle}</span>
-				<span className="table-sub">Job #{obligation.jobId.slice(0, 8)}</span>
-			</td>
-			<td>
 				<strong className="amount-cell">{formatUsd(obligation.amount)}</strong>
 			</td>
 			<td>
@@ -217,6 +225,10 @@ function ObligationRow({
 				{obligation.latestError && (
 					<span className="error-caption">{obligation.latestError}</span>
 				)}
+			</td>
+			<td>
+				<span className="table-main">{obligation.jobTitle}</span>
+				<span className="table-sub">Job #{obligation.jobId.slice(0, 8)}</span>
 			</td>
 			<td className="date-cell">{dateLabel(obligation.createdAt)}</td>
 			<td className="row-action">
