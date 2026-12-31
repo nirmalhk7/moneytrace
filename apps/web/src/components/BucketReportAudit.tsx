@@ -5,6 +5,7 @@ import {
 } from "../hooks/useBucketReportAudit";
 import { downloadJson } from "../lib/download";
 import { DailySummaryDemo } from "./DailySummaryDemo";
+import { ReceivingNumberDemo } from "./ReceivingNumberDemo";
 export function BucketReportAudit() {
 	const {
 		setFile,
@@ -147,6 +148,7 @@ export function BucketReportAudit() {
 				</div>
 			)}
 			<DailySummaryDemo />
+			<ReceivingNumberDemo />
 		</section>
 	);
 }

@@ -5,6 +5,51 @@ import { describe, expect, it, vi } from "vitest";
 import { PublicDemo } from "./PublicDemo";
 
 describe("public synthetic demo", () => {
+	it("compares receiving IDs independently of the daily totals", async () => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		const container = document.createElement("div");
+		const root = createRoot(container);
+		try {
+			await act(async () => root.render(<PublicDemo />));
+			const section = container.querySelector("#receiving-number-demo");
+			const select = section?.querySelector("select");
+			if (!section || !select) throw new Error("Missing receiving-number demo");
+			const check = (first: string, second: string) => {
+				expect(section.querySelector("output")?.textContent).toBe(
+					"All 17 daily totals agree",
+				);
+				expect(
+					[...section.querySelectorAll("strong")].map(
+						(item) => item.textContent,
+					),
+				).toEqual([first, second]);
+			};
+			check("Match", "Match");
+			for (const [scenario, first, second] of [
+				["swapped", "Conflict", "Conflict"],
+				["repeated", "Match", "Conflict"],
+				["shared", "Match", "Match"],
+				["missing-reference", "Match", "Unverified"],
+				["missing", "Match", "Unverified"],
+				["unknown", "Match", "Unverified"],
+				["ambiguous", "Match", "Unverified"],
+				["incomplete", "Match", "Unverified"],
+			] as const) {
+				await act(async () => {
+					select.value = scenario;
+					select.dispatchEvent(new Event("change", { bubbles: true }));
+				});
+				check(first, second);
+			}
+			expect(fetchSpy).not.toHaveBeenCalled();
+		} finally {
+			await act(async () => root.unmount());
+			fetchSpy.mockRestore();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("shows and repairs a missing synthetic ledger entry without sending a payment", async () => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		const fetchSpy = vi.spyOn(globalThis, "fetch");
