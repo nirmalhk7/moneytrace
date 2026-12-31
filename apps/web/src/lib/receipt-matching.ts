@@ -22,32 +22,40 @@ export function valid(value: unknown): value is string {
 		typeof value === "string" && value.length > 0 && value.trim() === value
 	);
 }
+function validReference(reference: Registry["references"][number]) {
+	return (
+		reference &&
+		[
+			reference.transfer,
+			reference.customer,
+			reference.number,
+			reference.cents,
+		].every(valid) &&
+		/^[1-9]\d{0,18}$/.test(reference.cents) &&
+		BigInt(reference.cents) <= 9223372036854775807n
+	);
+}
+
 export function registryFor(packet: Packet) {
 	const directory = packet.registry;
-	if (directory === undefined) return;
-	if (!Array.isArray(directory.numbers) || !Array.isArray(directory.references))
-		throw Error("Missing receipt directory or references.");
-	for (const n of directory.numbers) {
-		if (![n.id, n.bank, n.customer].every(valid))
-			throw Error("Invalid receiving number mapping.");
-	}
-	for (const r of directory.references) {
-		if (
-			![r.transfer, r.customer, r.number, r.cents].every(valid) ||
-			!(
-				/^[1-9]\d{0,18}$/.test(r.cents) &&
-				BigInt(r.cents) <= 9223372036854775807n
-			)
-		)
-			throw Error("Invalid expected receipt.");
-	}
+	if (!directory) return;
 	if (
-		directory.coverage === "complete" &&
-		directory.platform_id === packet.platform_id &&
-		directory.day === packet.today.from_date &&
-		directory.zone === packet.today.time_zone
+		directory.coverage !== "complete" ||
+		directory.platform_id !== packet.platform_id ||
+		directory.day !== packet.today.from_date ||
+		directory.zone !== packet.today.time_zone
 	)
-		return directory;
+		return;
+	if (
+		!Array.isArray(directory.numbers) ||
+		!Array.isArray(directory.references) ||
+		!directory.numbers.every(
+			(n) => n && [n.id, n.bank, n.customer].every(valid),
+		) ||
+		!directory.references.every(validReference)
+	)
+		return;
+	return directory;
 }
 
 function ownership(row: EvidenceRow, directory: Registry | undefined): Finding {

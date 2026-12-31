@@ -2,6 +2,7 @@ import { type ClipboardEvent, useState } from "react";
 import { closeFixture } from "../lib/close-fixture";
 import { closeText, reviewClose } from "../lib/close-review";
 import { downloadJson } from "../lib/download";
+import { registryFor } from "../lib/receipt-matching";
 import { ReceiptQueue, type ReviewProps } from "./ReceiptQueue";
 import "./close-review.css";
 
@@ -82,6 +83,20 @@ function AccountReview({
 	);
 }
 
+function DirectoryNotices({ review }: { review: Review }) {
+	const days = review.prior
+		? [review.prior.inputs, review.inputs]
+		: [review.inputs];
+	return days
+		.filter((day) => day.registry !== undefined && !registryFor(day))
+		.map((day) => (
+			<output key={day.today.id} className="close-issue">
+				Receiving directory ignored for {day.today.from_date}. Check the
+				directory entries, coverage, platform, date and time zone.
+			</output>
+		));
+}
+
 function Results({ review, update }: ReviewProps) {
 	const [only, setOnly] = useState(false);
 	const { previous, today, movements } = review.inputs;
@@ -111,6 +126,7 @@ function Results({ review, update }: ReviewProps) {
 			{(only ? exceptions : review.accounts).map((item) => (
 				<AccountReview key={item.account} item={item} review={review} />
 			))}
+			<DirectoryNotices review={review} />
 			<ReceiptQueue key={today.id} review={review} update={update} />
 			<button
 				type="button"
