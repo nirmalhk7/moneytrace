@@ -90,3 +90,13 @@ export function receiptSample() {
 		],
 	};
 }
+
+export const sampleCorrection = {
+	platform_id: "fictional_market",
+	day: "2026-03-08",
+	zone: "America/New_York",
+	coverage: "complete",
+	source: "fictional-directory-08-v2",
+	reason: "Remove duplicate Clover assignment from the March 8 register.",
+	numbers: [{ id: "num_shared", bank: "bacc_market", customer: "Alder" }],
+};

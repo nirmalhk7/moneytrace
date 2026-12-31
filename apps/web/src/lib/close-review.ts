@@ -1,5 +1,6 @@
 import { evaluate } from "./close-accounts";
 import type { Inputs } from "./close-scope";
+import { reviseDirectory } from "./directory-revision";
 import {
 	type Decision,
 	type Prior,
@@ -70,6 +71,7 @@ export function recordDecision(
 	review: ReturnType<typeof reviewClose>,
 	entry: Decision,
 ) {
+	if (review.revision) throw Error("The comparison is read-only.");
 	const history = review.history ?? [];
 	if (
 		history.some(
@@ -93,7 +95,7 @@ export function recordDecision(
 	);
 }
 
-export function reviewClose(text: string) {
+function baseReview(text: string) {
 	const packet = parse(text);
 	if (packet.prior === undefined) return calculate(packet);
 	if (!packet.prior?.accounts || packet.prior.prior !== undefined)
@@ -128,4 +130,54 @@ export function followClose(prior: Prior, text: string) {
 	if (Object.keys(packet).some((key) => key !== "inputs" && key !== "version"))
 		throw Error("Use a fresh next-day input packet.");
 	return reviewClose(JSON.stringify({ ...packet, prior }));
+}
+
+type Base = ReturnType<typeof baseReview>;
+type Correction = Parameters<typeof reviseDirectory>[2];
+type Review = Base & {
+	revision?: { original: Base; change: Correction; snapshot: string };
+};
+
+export function correctReview(review: Review, text: string): Review {
+	if (review.revision || !review.prior)
+		throw Error("Start from the original two-day review.");
+	if (text.length > 1000000) throw Error("Correction exceeds packet size.");
+	const original = baseReview(JSON.stringify(review));
+	const change: Correction = JSON.parse(text);
+	if (!original.prior) throw Error("Missing original credit day.");
+	const amended = reviseDirectory(
+		original.prior.inputs,
+		original.inputs,
+		change,
+	);
+	const prior = baseReview(closeText(amended));
+	const corrected = baseReview(
+		JSON.stringify({ version, inputs: original.inputs, prior }),
+	);
+	const revision = {
+		original,
+		change,
+		// Shared reports and references are already compared in both copies.
+		// Bind the remaining original fields without serializing the reports again.
+		snapshot: JSON.stringify({
+			change,
+			numbers: original.prior.inputs.registry?.numbers,
+			first: original.prior.history,
+			second: original.history,
+		}),
+	};
+	const result = { ...corrected, revision };
+	if (JSON.stringify(result, null, 2).length > 1000000)
+		throw Error("Reduce the sample size for a replayable comparison.");
+	return result;
+}
+
+export function reviewClose(text: string): Review {
+	const packet = parse(text);
+	if (packet.revision === undefined) return baseReview(text);
+	const { original, change } = packet.revision;
+	const result = correctReview(original, JSON.stringify(change));
+	if (JSON.stringify(result) !== JSON.stringify(packet))
+		throw Error("Changed correction or stale review evidence.");
+	return result;
 }

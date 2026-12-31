@@ -7,6 +7,7 @@ import {
 	type reviewClose,
 } from "../lib/close-review";
 import { formatUsd } from "../lib/money";
+import { DirectoryCorrection } from "./DirectoryCorrection";
 
 type Review = ReturnType<typeof reviewClose>;
 export type ReviewProps = { review: Review; update: (next: Review) => void };
@@ -150,7 +151,7 @@ export function ReceiptQueue({ review, update }: ReviewProps) {
 							rows={item.rows}
 							transfer={item.transfer}
 						/>
-						{item.transfer.trim() && (
+						{!review.revision && item.transfer.trim() && (
 							<ReceiptHistory
 								review={review}
 								update={update}
@@ -159,6 +160,7 @@ export function ReceiptQueue({ review, update }: ReviewProps) {
 						)}
 					</details>
 				))}
+			<DirectoryCorrection review={review} update={update} />
 			{!review.prior && <ContinueReview review={review} update={update} />}
 		</section>
 	);

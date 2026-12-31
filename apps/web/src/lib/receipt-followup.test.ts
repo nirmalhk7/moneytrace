@@ -115,3 +115,52 @@ it("does not use a second-day mapping to repair an unknown first-day receipt", (
 	expect(result.queue?.items[2]?.status).toBe("Suspense");
 	expect(result.queue?.totals).toEqual([]);
 });
+
+it.each(["num_a", "num_other"])(
+	"checks immutable parent for a new reserve credit on %s",
+	(id) => {
+		const day = returnDay();
+		const bank = "bacc_reserve";
+		const transfer = "acht_new";
+		day.movements.rows.push({
+			...day.movements.rows[0],
+			transaction_id: transfer,
+			transaction_type: "ach.incoming_transfer.settled",
+			bank_account_id: bank,
+			account_number_id: id,
+			available_amount: "7000",
+			available_balance: "32000",
+		});
+		day.movements.row_count = "2";
+		Object.assign(day.today.rows[1] ?? {}, {
+			transaction_count: "1",
+			available_balance_credit: "7000",
+			available_balance_close: "32000",
+		});
+		const registry = {
+			platform_id: day.platform_id,
+			day: day.today.from_date,
+			zone: day.today.time_zone,
+			coverage: "complete",
+			numbers: [{ id, bank, customer: "Clover" }],
+			references: [{ transfer, customer: "Clover", number: id, cents: "7000" }],
+		};
+		const result = followClose(first(), closeText({ ...day, registry }));
+		expect(result.accounts.map((a) => a.status)).toEqual([
+			"consistent",
+			"consistent",
+		]);
+		const item = result.queue?.items.at(-1);
+		if (id === "num_a") {
+			expect(item?.status).toBe("Suspense");
+			expect(item?.reason).toMatch(/bacc_market.*bacc_reserve/);
+			expect(result.queue?.totals).toEqual([]);
+		} else expect(item).toMatchObject({ status: "Attributed", amount: "7000" });
+	},
+);
+
+it("explains missing transaction reports", () => {
+	const data = closeFixture("clean");
+	Reflect.deleteProperty(data, "movements");
+	expect(() => reviewClose(closeText(data))).toThrow(/missing.*report/i);
+});

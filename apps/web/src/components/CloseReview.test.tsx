@@ -54,6 +54,29 @@ it("investigates and exports a daily exception from the public entry without fet
 		const paired = reviewClose(JSON.stringify(save.mock.calls[2]?.[1]));
 		expect(paired.prior).toEqual(reviewed);
 		expect(paired.payoutAuthorized).toBe(false);
+		await click("Load March 8 correction");
+		await click("Recompute both days");
+		expect(section.textContent).toContain("Alder · $115.00 → $145.00");
+		expect(section.textContent).toContain("Alder · $55.00 → $85.00");
+		expect(section.textContent).toContain("acht_5 · Suspense → Attributed");
+		await click("Download close evidence");
+		const corrected = reviewClose(JSON.stringify(save.mock.calls[3]?.[1]));
+		expect(corrected.revision?.original).toEqual(paired);
+		await click("Return to original review");
+		expect(section.textContent).toContain("Alder · $55.00");
+		const editor = section.querySelector("textarea");
+		if (!editor) throw Error("Missing packet editor");
+		editor.select();
+		const paste = new Event("paste", { bubbles: true, cancelable: true });
+		Object.defineProperty(paste, "clipboardData", {
+			value: { getData: () => JSON.stringify(corrected) },
+		});
+		await act(async () => {
+			editor.dispatchEvent(paste);
+		});
+		expect(paste.defaultPrevented).toBe(true);
+		await click("Run close review");
+		expect(section.textContent).toContain("Alder · $55.00 → $85.00");
 		await click("Truncated file");
 		expect(section.textContent).not.toContain("Download close evidence");
 		await click("Run close review");

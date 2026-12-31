@@ -1,4 +1,5 @@
 import type { EvidenceRow, closeFixture } from "./close-fixture";
+import { parentConflicts } from "./directory-revision";
 import {
 	type Line,
 	classify,
@@ -67,23 +68,18 @@ export function receiptQueue(
 	);
 	for (const a of past?.accounts ?? [])
 		if (a.status !== "consistent") consistent.delete(a.account);
+	const conflictFor = checkConflicts(input, past?.inputs);
 	const totals = new Map<string, bigint>();
-	const oldRefs = new Set(
-		past?.inputs.registry?.references.map((r) => r.transfer),
-	);
-	const newRefs = new Set(input.registry?.references.map((r) => r.transfer));
 	const items = combined(input, past?.inputs).map(
 		({ transfer, before, after }) => {
-			const reused = oldRefs.has(transfer) && newRefs.has(transfer);
-			const shifted = !before.length && oldRefs.has(transfer) && after.length;
-			const finding =
-				reused || shifted
-					? hold("Expected receipt conflicts across reporting days.")
-					: classify(
-							[...before, ...after],
-							before.length ? earlier : directory,
-							consistent,
-						);
+			const conflict = conflictFor({ transfer, before, after });
+			const finding = conflict
+				? hold(conflict)
+				: classify(
+						[...before, ...after],
+						before.length ? earlier : directory,
+						consistent,
+					);
 			if (finding.customer && finding.amount)
 				totals.set(
 					finding.customer,
@@ -128,4 +124,24 @@ export function validateDecisions(
 		seen.add(key);
 		return { transfer, decision, note };
 	});
+}
+
+function checkConflicts(input: Packet, past?: Packet) {
+	const conflicts = parentConflicts(past, input);
+
+	const oldRefs = new Set(past?.registry?.references.map((r) => r.transfer));
+	const newRefs = new Set(input.registry?.references.map((r) => r.transfer));
+	return ({ transfer, before, after }: ReturnType<typeof combined>[number]) => {
+		const reused = oldRefs.has(transfer) && newRefs.has(transfer);
+		const shifted = !before.length && oldRefs.has(transfer) && after.length;
+		const conflict = [...before, ...after]
+			.map((l) => conflicts.get(l.row.account_number_id ?? ""))
+			.find(Boolean);
+		return (
+			conflict ||
+			(reused || shifted
+				? "Expected receipt conflicts across reporting days."
+				: undefined)
+		);
+	};
 }

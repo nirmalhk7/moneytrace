@@ -65,6 +65,8 @@ export function roster(input: Inputs) {
 }
 
 export function checkScope({ previous, today, movements }: Inputs) {
+	if (!previous || !today || !movements)
+		throw Error("Missing prior, current or transaction report.");
 	const day = required(today.from_date, "date");
 	const instant = new Date(`${day}T00:00:00Z`);
 	if (!Number.isFinite(+instant) || instant.toISOString().slice(0, 10) !== day)

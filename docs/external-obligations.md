@@ -158,3 +158,25 @@ day supplies the mapping. The paired file is editable and locally
 recomputed. It cannot establish finality or prove the reports were complete.
 The pooled journal has no account-level bank cutoff, so these comparisons
 cover report evidence only.
+
+### Review a directory correction
+
+After comparing both days, open **Correct the original receiving directory**.
+Choose **Load March 8 correction** and **Recompute both days**. The fictional
+register removes a duplicate assignment for `num_shared`. The original $30
+credit now matches Alder. March 8 attribution changes from $115 to $145 and
+the total through March 9 changes from $55 to $85. The $60 return still
+offsets its credit. Both market account closes remain $1,190 and $1,130.
+Assigning `num_unknown` to Clover still leaves a conflict with the expected
+`num_b` receipt.
+
+Only replacement mappings for original credit rows are accepted. Include
+the matching original scope, source reference and reason. A reused
+[account number ID](https://docs.column.com/data-models/account-number/)
+with conflicting parent bank accounts holds related receipts across both
+days. A correction cannot change the parent, reports or expected receipts.
+
+Download before returning to the original review. The comparison includes
+both original histories and the corrected results. A saved comparison
+replays against its original packet. Local consistency checks cannot
+authenticate an editable fictional register or authorize a payout.

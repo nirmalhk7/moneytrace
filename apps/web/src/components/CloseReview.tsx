@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ClipboardEvent, useState } from "react";
 import { closeFixture } from "../lib/close-fixture";
 import { closeText, reviewClose } from "../lib/close-review";
 import { downloadJson } from "../lib/download";
@@ -123,6 +123,23 @@ function Results({ review, update }: ReviewProps) {
 	);
 }
 
+// Replace a whole packet in one update instead of making the browser
+// edit thousands of lines in the live text area. Keep partial edits native.
+function pastePacket(
+	event: ClipboardEvent<HTMLTextAreaElement>,
+	change: (data: string) => void,
+) {
+	const field = event.currentTarget;
+	if (field.selectionStart !== 0 || field.selectionEnd !== field.value.length)
+		return;
+	const data = event.clipboardData.getData("text/plain");
+	if (!data.trimStart().startsWith("{")) return;
+	event.preventDefault();
+	const panel = field.closest("details");
+	if (panel) panel.open = false;
+	change(data);
+}
+
 export function CloseReview() {
 	const [selected, setSelected] = useState("gap");
 	const [text, setText] = useState(() => closeText(closeFixture()));
@@ -170,12 +187,14 @@ export function CloseReview() {
 			<details>
 				<summary>Inspect inputs or paste a saved review</summary>
 				<p>
-					Fictional JSON only. Quote counts and amounts in cents. Paste the
-					whole download to recompute and compare it locally. To investigate a
-					correction, edit a fresh input packet.
+					Fictional JSON only. Quote counts and amounts in cents. Select all,
+					paste the whole download and choose Run close review. The editor
+					closes after a full paste. To investigate a correction, edit a fresh
+					input packet.
 				</p>
 				<textarea
 					aria-label="Synthetic close packet"
+					onPaste={(e) => pastePacket(e, change)}
 					rows={10}
 					value={text}
 					onChange={(e) => change(e.target.value)}
