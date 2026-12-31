@@ -111,7 +111,7 @@ function Results({ review, update }: ReviewProps) {
 			{(only ? exceptions : review.accounts).map((item) => (
 				<AccountReview key={item.account} item={item} review={review} />
 			))}
-			<ReceiptQueue review={review} update={update} />
+			<ReceiptQueue key={today.id} review={review} update={update} />
 			<button
 				type="button"
 				className="button outline"

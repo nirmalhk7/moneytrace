@@ -1,5 +1,11 @@
 import { type FormEvent, useState } from "react";
-import { recordDecision, type reviewClose } from "../lib/close-review";
+import { returnDay } from "../lib/close-fixture";
+import {
+	closeText,
+	followClose,
+	recordDecision,
+	type reviewClose,
+} from "../lib/close-review";
 import { formatUsd } from "../lib/money";
 
 type Review = ReturnType<typeof reviewClose>;
@@ -71,16 +77,33 @@ export function ReceiptQueue({ review, update }: ReviewProps) {
 		<section aria-label="Receipt review">
 			<h3>Incoming receipts · {count} in suspense</h3>
 			<p>
-				Customer references apply to this synthetic reporting day only. Totals
-				exclude returns and uncertain credits. They cannot establish available
-				funds.
+				References apply on the original credit day. Totals exclude returns and
+				uncertain credits. They cannot establish available funds.
 			</p>
+			{review.prior && (
+				<div>
+					Prior close · {review.prior.inputs.today.from_date} ·{" "}
+					{review.prior.inputs.movements.id}
+					{review.prior.accounts.flatMap((a) =>
+						a.issues.map((issue) => (
+							<p key={a.account + issue} className="close-issue">
+								Prior {a.account} · {issue}
+							</p>
+						)),
+					)}
+					{review.prior.queue?.totals.map((t) => (
+						<p key={t.customer}>
+							{t.customer} previously attributed {formatUsd(t.cents)}
+						</p>
+					))}
+				</div>
+			)}
 			{queue.totals.map((t) => (
 				<p key={t.customer}>
 					<strong>
 						{t.customer} · {formatUsd(t.cents)}
 					</strong>{" "}
-					attributed in this file
+					attributed through {inputs.today.from_date}
 				</p>
 			))}
 			<label>
@@ -100,33 +123,33 @@ export function ReceiptQueue({ review, update }: ReviewProps) {
 							{item.customer}
 						</summary>
 						<p>{item.reason}</p>
-						{inputs.registry?.references
-							.filter((ref) => ref.transfer === item.transfer)
-							.map((ref, i) => (
-								<p key={JSON.stringify([ref, i + 1])}>
-									Expected {ref.customer} · {ref.number} ·{" "}
-									{formatUsd(ref.cents)}
+						{review.prior && (
+							<>
+								<p>
+									Prior status ·{" "}
+									{review.prior.queue?.items.find(
+										(old) => old.transfer === item.transfer,
+									)?.status ?? "No prior receipt"}
 								</p>
-							))}
-						{item.rows.map((line) => {
-							const row = inputs.movements.rows[Number(line) - 1];
-							return (
-								<p key={line}>
-									{inputs.movements.id} row {line} · {row?.bank_account_id} ·{" "}
-									{row?.account_number_id || "No number ID"} ·{" "}
-									{row?.transaction_type} · {row?.effective_at_utc} ·{" "}
-									{row?.available_amount} cents
-									{inputs.registry?.numbers
-										.filter((n) => n.id === row?.account_number_id)
-										.map((n, i) => (
-											<span key={JSON.stringify([n, i + 1])}>
-												<br />
-												Directory · {n.bank} · {n.id} · {n.customer}
-											</span>
-										))}
-								</p>
-							);
-						})}
+								{review.prior.history
+									?.filter((d) => d.transfer === item.transfer)
+									.map((d) => (
+										<p key={JSON.stringify(d)}>
+											Prior note · {d.decision} · {d.note}
+										</p>
+									))}
+								<Sources
+									inputs={review.prior.inputs}
+									rows={item.priorRows ?? []}
+									transfer={item.transfer}
+								/>
+							</>
+						)}
+						<Sources
+							inputs={inputs}
+							rows={item.rows}
+							transfer={item.transfer}
+						/>
 						{item.transfer.trim() && (
 							<ReceiptHistory
 								review={review}
@@ -136,6 +159,90 @@ export function ReceiptQueue({ review, update }: ReviewProps) {
 						)}
 					</details>
 				))}
+			{!review.prior && <ContinueReview review={review} update={update} />}
 		</section>
+	);
+}
+
+function Sources({
+	inputs,
+	rows,
+	transfer,
+}: { inputs: Review["inputs"]; rows: string[]; transfer: string }) {
+	return (
+		<>
+			{inputs.registry?.references
+				.filter((ref) => ref.transfer === transfer)
+				.map((ref, i) => (
+					<p key={JSON.stringify([ref, i + 1])}>
+						Expected {ref.customer} · {ref.number} · {formatUsd(ref.cents)}
+					</p>
+				))}
+			{rows.map((line) => {
+				const row = inputs.movements.rows[Number(line) - 1];
+				return (
+					<p key={line}>
+						{inputs.movements.id} row {line} · {row?.bank_account_id} ·{" "}
+						{row?.account_number_id || "No number ID"} · {row?.transaction_type}{" "}
+						· {row?.effective_at_utc} · {row?.available_amount} cents
+						{inputs.registry?.numbers
+							.filter((n) => n.id === row?.account_number_id)
+							.map((n, i) => (
+								<span key={JSON.stringify([n, i + 1])}>
+									<br />
+									Directory · {n.bank} · {n.id} · {n.customer}
+								</span>
+							))}
+					</p>
+				);
+			})}
+		</>
+	);
+}
+
+function ContinueReview({ review, update }: ReviewProps) {
+	const [text, setText] = useState("");
+	const [error, setError] = useState("");
+	function follow() {
+		try {
+			update(followClose(review, text));
+		} catch (cause) {
+			setError(
+				cause instanceof Error ? cause.message : "Check next-day evidence.",
+			);
+		}
+	}
+	return (
+		<details>
+			<summary>Check the next day for returns</summary>
+			<p>
+				Paste a fresh fictional packet with the identical prior summary. The
+				sample follows March 8 receipts. Download to keep both days and their
+				notes.
+			</p>
+			<button
+				className="button outline small"
+				type="button"
+				onClick={() => {
+					setText(closeText(returnDay()));
+					setError("");
+				}}
+			>
+				Load March 9 return
+			</button>
+			<textarea
+				aria-label="Next day input"
+				rows={6}
+				value={text}
+				onChange={(e) => {
+					setText(e.target.value);
+					setError("");
+				}}
+			/>
+			<button className="button primary" type="button" onClick={follow}>
+				Compare both days
+			</button>
+			{error && <p role="alert">Unverified · {error}</p>}
+		</details>
 	);
 }

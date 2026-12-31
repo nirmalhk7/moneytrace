@@ -150,3 +150,34 @@ it("holds missing, repeated or unscoped identifiers even when cents agree", () =
 		expect(result.payoutAuthorized).toBe(false);
 	}
 });
+
+it.each(["available", "locked", "holding", "pending"])(
+	"quarantines contradictory prior %s arithmetic",
+	(bucket) => {
+		const input = sample();
+		const row = input.previous.rows[0];
+		if (!row) throw Error("Missing summary");
+		row[`${bucket}_balance_open`] = "1";
+		const result = run(input);
+		expect(result.accounts[0]?.issues.join()).toContain("rpt_07 row 1");
+		expect(result.queue?.items[0]?.status).toBe("Suspense");
+		expect(result.queue?.totals).toEqual([]);
+	},
+);
+it("keeps an unrelated prior discrepancy local", () => {
+	const input = sample();
+	Object.assign(input.previous.rows[1] ?? {}, { available_balance_open: "1" });
+	const result = run(input);
+	expect(result.accounts[1]?.issues.join()).toContain("rpt_07 row 2");
+	expect(result.queue?.totals[0]?.cents).toBe("11500");
+});
+it("shows a receiving account conflict even when a return offsets the credit", () => {
+	const input = sample();
+	const mapping = input.registry.numbers.find((n) => n.id === "num_b");
+	if (!mapping) throw Error("Missing number");
+	mapping.bank = "bacc_reserve";
+	const result = run(input);
+	expect(result.queue?.items[3]?.status).toBe("Suspense");
+	expect(result.queue?.items[3]?.reason).toMatch(/return.*conflict/i);
+	expect(result.queue?.totals[0]?.cents).toBe("11500");
+});

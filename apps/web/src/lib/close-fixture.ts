@@ -112,3 +112,32 @@ export function closeFixture(scenario = "gap") {
 	}
 	return packet;
 }
+
+// A second complete day reuses the previous summary, including its ID.
+export function returnDay() {
+	const first = closeFixture("receipts");
+	const day = "2026-03-09";
+	const market = {
+		...summary("bacc_market", "119000"),
+		available_balance_close: "113000",
+		available_balance_debit: "-6000",
+		transaction_count: "1",
+	};
+	const reversal = {
+		...movement("04:00", "-6000", "113000"),
+		transaction_id: "acht_1",
+		transaction_type: "ach.incoming_transfer.returned",
+		account_number_id: "num_a",
+		effective_at_utc: `${day}T04:00:00Z`,
+	};
+	return {
+		platform_id: first.platform_id,
+		expectedAccounts: first.expectedAccounts,
+		previous: first.today,
+		today: report("rpt_09", "bank_account_summary", day, [
+			market,
+			summary("bacc_reserve", "25000"),
+		]),
+		movements: report("rpt_tx_09", "bank_account_transaction", day, [reversal]),
+	};
+}

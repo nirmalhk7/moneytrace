@@ -104,8 +104,11 @@ only. Start from a preset to edit the previous summary, today's summary and
 today's transaction report. Keep the report IDs distinct, dates consecutive,
 time zone identical, currency USD and all row fields and counts quoted.
 Include all accounts, one summary per account per day, and transaction
-rows in chronological order per account. Only prior closing balances are
-used from the previous day. Movement rows use UTC timestamps. On an active
+rows in chronological order per account. For each prior bucket, check opening
+plus signed credits and debits
+against closing. This cannot verify the prior day's individual
+movements.
+Movement rows use UTC timestamps. On an active
 account the first running balance less its movement supplies the opening
 comparison. On an idle account the prior close supplies it.
 
@@ -133,6 +136,25 @@ are deduplicated. Download before editing inputs or changing samples.
 The local directory maps fictional [account numbers](https://docs.column.com/api/account-number/account-number-object/)
 to their parent account and customer. A unique mapping and independent
 expected receipt must agree for that reporting day. The fixture uses ACH
-event names as stage labels. It cannot establish legal ownership, detect
-later-day returns, reserve money or reconcile journal balances. Notes
+event names as stage labels. It cannot establish legal ownership, monitor
+future returns, reserve money or reconcile journal balances. Notes
 remain editable in the local file and cannot clear an exception.
+
+### Follow a receipt into the next close
+
+Record a note on `acht_1` in the March 8 receipt review. Open **Check
+the next day for returns**, choose **Load March 9 return**, then
+**Compare both days**. The $60 reversal at 04:00 UTC falls at midnight
+in New York after the clock change. Inspect the original and return
+report IDs, row numbers and signed amounts. Alder’s original $115 remains
+in the prior review. The two-day view attributes $55. Missing ownership
+evidence or a conflicting return stays in suspense. Record a new note
+and export the combined review to retain both histories.
+
+You can also paste a fresh second-day input. The two closes must share
+the identical intervening summary (including key order), platform, zone
+and roster. Only two consecutive days are supported. The original credit
+day supplies the mapping. The paired file is editable and locally
+recomputed. It cannot establish finality or prove the reports were complete.
+The pooled journal has no account-level bank cutoff, so these comparisons
+cover report evidence only.

@@ -43,6 +43,17 @@ it("investigates and exports a daily exception from the public entry without fet
 			{ transfer: "acht_3", decision: "wait", note: "Check number assignment" },
 		]);
 		expect(reviewed.payoutAuthorized).toBe(false);
+		await click("Load March 9 return");
+		await click("Compare both days");
+		expect(section.textContent).toContain("Alder · $55.00");
+		expect(section.textContent).toContain("acht_1 · Returned");
+		expect(section.textContent).toContain(
+			"Prior note · wait · Check number assignment",
+		);
+		await click("Download close evidence");
+		const paired = reviewClose(JSON.stringify(save.mock.calls[2]?.[1]));
+		expect(paired.prior).toEqual(reviewed);
+		expect(paired.payoutAuthorized).toBe(false);
 		await click("Truncated file");
 		expect(section.textContent).not.toContain("Download close evidence");
 		await click("Run close review");
