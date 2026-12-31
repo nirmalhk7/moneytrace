@@ -47,7 +47,7 @@ export function CaseActivityReview({
 					<select name="fixture">
 						<option value="debit-only">$90 debit</option>
 						<option value="wrong-account-return">
-							$90 debit and return on another account
+							$90 debit with a return on another account
 						</option>
 						<option value="late-return">$90 debit and later return</option>
 						<option value="partial-pages">Partial activity pages</option>

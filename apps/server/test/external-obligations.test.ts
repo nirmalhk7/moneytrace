@@ -216,12 +216,13 @@ describe("external obligation import", () => {
 					`/api/exception-cases/export?${new URLSearchParams(key)}`,
 				)
 			).json();
-		await post("/api/external-obligations", {
+		const imported = await post("/api/external-obligations", {
 			bankAccountId: "bacc-original",
 			beneficiaryReference: "recipient",
 			amountMinor: "9000",
 			currency: "USD",
 		});
+		expect(imported.statusCode).toBe(201);
 		const wrong = await review("wrong-account-return");
 		expect(wrong.statusCode).toBe(201);
 		const revision = wrong.json().revisionId;
@@ -260,6 +261,10 @@ describe("external obligation import", () => {
 		);
 		const updated = await readCase();
 		expect(updated.activity).toHaveLength(2);
+		const correctedRevision = updated.activity[1].revisionId;
+		expect(correctedRevision).not.toBe(revision);
+		for (const response of corrections)
+			expect(response.json().revisionId).toBe(correctedRevision);
 		expect(updated.activity[0]).toEqual(original.activity[0]);
 		expect(updated.activity[1].snapshot.result.reason).toBe(
 			"debit-and-return-observed",

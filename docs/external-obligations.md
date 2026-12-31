@@ -46,7 +46,8 @@ revision shows both signed postings, skips the repeated posting and flags the
 equal debit on a different account. Partial pages, rolled-up batches and
 amount conflicts have separate fixtures. The case remains unresolved throughout.
 
-To check an account mismatch, choose **$90 debit and return on another account**.
+To check an account mismatch, choose **$90 debit with a return on another
+account**.
 The repeated return is counted once and flagged as belonging to another account.
 Record an escalation, then select **$90 debit and later return** to review the
 correct account. Each fixture has its own revision. Reviewing either again
