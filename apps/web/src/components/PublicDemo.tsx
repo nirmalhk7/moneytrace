@@ -5,6 +5,7 @@ import { DailySummaryDemo } from "./DailySummaryDemo";
 import { FixtureJobConsole } from "./FixtureJobConsole";
 import { HeldAchDemo } from "./HeldAchDemo";
 import { InboundAchDemo } from "./InboundAchDemo";
+import { ReceivingNumberDemo } from "./ReceivingNumberDemo";
 import { SyntheticBatchDemo } from "./SyntheticBatchDemo";
 import { SyntheticFailureLab } from "./SyntheticFailureLab";
 import { SyntheticPayoutJourney } from "./SyntheticPayoutJourney";
@@ -51,6 +52,7 @@ export function PublicDemo() {
 			<BookHoldDemo />
 			<AccountReportDemo />
 			<DailySummaryDemo />
+			<ReceivingNumberDemo />
 		</main>
 	);
 }
