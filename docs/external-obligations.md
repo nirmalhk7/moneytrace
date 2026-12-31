@@ -114,3 +114,25 @@ and [report fields](https://docs.column.com/guides/reporting/) follow Column's
 documentation. Moneytrace groups rows locally and uses signed cents.
 The packet combines metadata and rows for replay. It is not a native
 provider response. No provider access, persistence or journal changes occur.
+
+Version 2 requires an independent `expectedAccounts` roster, matching
+`platform_id` and explicit `coverage: "all_accounts"` on each file. These
+are local coverage declarations. A v1 packet lacks that evidence. Use
+quoted signed 64-bit cents for inputs. Calculations use BigInt.
+
+Choose **Review incoming receipts** and run the close. Both accounts
+balance, yet only $60 and $55 match Alder. Another $55 has an unknown
+receiving number, $30 has two possible customers, and a separate $30
+credit has an offsetting return. A $10 debit shares the
+[settled event](https://docs.column.com/ach/notifications-and-states/)
+and contributes no credit. Filter to suspense, inspect the source rows
+and expected receipt, record a wait or escalation note, then download
+and replay the packet. Identical notes for the same action and transfer
+are deduplicated. Download before editing inputs or changing samples.
+
+The local directory maps fictional [account numbers](https://docs.column.com/api/account-number/account-number-object/)
+to their parent account and customer. A unique mapping and independent
+expected receipt must agree for that reporting day. The fixture uses ACH
+event names as stage labels. It cannot establish legal ownership, detect
+later-day returns, reserve money or reconcile journal balances. Notes
+remain editable in the local file and cannot clear an exception.

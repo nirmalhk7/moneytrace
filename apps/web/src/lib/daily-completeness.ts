@@ -57,19 +57,23 @@ type Row = Record<string, string | number> & {
 function validateDay(rows: Row[], date: string, timeZone: string) {
 	// Compare local calendar dates, including both occurrences of a repeated hour.
 	const formatter = new Intl.DateTimeFormat("sv-SE", { timeZone });
-	for (const row of rows) {
+	for (const [index, row] of rows.entries()) {
 		const instant = new Date(row.effective_at_utc);
 		if (
 			instant.toISOString().slice(0, 19) !==
 				row.effective_at_utc.slice(0, 19) ||
 			formatter.format(instant) !== date
 		)
-			throw new Error("A report row falls outside the selected reporting day.");
+			throw new Error(
+				`Row ${index + 1} falls outside the selected reporting day.`,
+			);
 		if (
 			row.transaction_id.startsWith("tbat_") ||
 			/batch|rolled[._ -]?up/i.test(row.transaction_type)
 		)
-			throw new Error("Rolled-up transactions require individual report rows.");
+			throw new Error(
+				`Row ${index + 1}: Rolled-up transactions require individual report rows.`,
+			);
 	}
 }
 

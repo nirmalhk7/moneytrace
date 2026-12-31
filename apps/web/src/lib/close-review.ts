@@ -1,81 +1,21 @@
-import { type EvidenceRow, buckets, type closeFixture } from "./close-fixture";
+import { type EvidenceRow, buckets } from "./close-fixture";
 import { auditDailyCompleteness } from "./daily-completeness";
+import {
+	type Decision,
+	receiptQueue,
+	validateDecisions,
+} from "./receipt-review";
 
-type Inputs = ReturnType<typeof closeFixture>;
-type Report = Inputs["today"];
-type Citation = { line: string; row: EvidenceRow };
-const version = "moneytrace.synthetic-close.v1";
-
-function required(value: string | undefined, label: string): string {
-	if (typeof value !== "string" || !value.trim() || value.trim() !== value)
-		throw new Error(`Missing or invalid ${label}`);
-	return value;
-}
-
-function cents(row: EvidenceRow, field: string) {
-	const value = required(row[field], field);
-	if (!/^-?\d{1,19}$/.test(value))
-		throw new Error(`Expected quoted integer cents for ${field}`);
-	return BigInt(value).toString();
-}
-
-function checkReport(report: Report, type: string, date: string, zone: string) {
-	const id = required(report.id, "report ID");
-	if (
-		report.type !== type ||
-		report.from_date !== date ||
-		report.to_date !== date ||
-		report.time_zone !== zone
-	)
-		throw new Error(`${id} has the wrong type, day or time zone.`);
-	if (report.status !== "completed")
-		throw new Error(`${id} is not completed. Wait for a completed file.`);
-	if (
-		!Array.isArray(report.rows) ||
-		String(report.rows.length) !== report.row_count
-	)
-		throw new Error(`${id} row count differs. Obtain the entire file.`);
-}
-
-function checkScope({ previous, today, movements }: Inputs) {
-	const day = required(today.from_date, "date");
-	const instant = new Date(`${day}T00:00:00Z`);
-	if (!Number.isFinite(+instant) || instant.toISOString().slice(0, 10) !== day)
-		throw new Error("Invalid reporting date.");
-	const zone = required(today.time_zone, "time zone");
-	new Intl.DateTimeFormat("en-US", { timeZone: zone }).format(instant);
-	const prior = new Date(+instant - 86400000).toISOString().slice(0, 10);
-	checkReport(previous, "bank_account_summary", prior, zone);
-	checkReport(today, "bank_account_summary", day, zone);
-	checkReport(movements, "bank_account_transaction", day, zone);
-	if (new Set([previous.id, today.id, movements.id]).size !== 3)
-		throw new Error("Three distinct report IDs are required.");
-	if (!today.rows.length) throw new Error("No daily account summaries.");
-}
-
-function group(file: Report) {
-	const map = new Map<string, Citation[]>();
-	for (const [index, row] of file.rows.entries()) {
-		if (
-			!row ||
-			typeof row !== "object" ||
-			Object.values(row).some((value) => typeof value !== "string")
-		)
-			throw new Error("Use flat rows with string fields.");
-		if (
-			(row.date !== undefined && row.date !== file.from_date) ||
-			(row.time_zone !== undefined && row.time_zone !== file.time_zone)
-		)
-			throw new Error("Row scope conflicts with report metadata.");
-		const account = required(row.bank_account_id, "account ID");
-		if (row.currency !== "USD")
-			throw new Error("Only USD reports are supported.");
-		const lines = map.get(account) ?? [];
-		lines.push({ line: String(index + 1), row });
-		map.set(account, lines);
-	}
-	return map;
-}
+import {
+	type Citation,
+	type Inputs,
+	cents,
+	checkScope,
+	group,
+	required,
+	roster,
+} from "./close-scope";
+const version = "moneytrace.synthetic-close.v2";
 
 function single(lines: Citation[], label: string) {
 	if (lines.length !== 1 || !lines[0])
@@ -95,19 +35,32 @@ function balances(row: EvidenceRow, metric: string) {
 	};
 }
 
-function checkRows(rows: EvidenceRow[]) {
+function validateSummary(row: EvidenceRow) {
+	const count = cents(row, "transaction_count");
+	if (BigInt(count) < 0n) throw Error("Negative transaction count.");
+	for (const metric of ["open", "close", "credit", "debit"])
+		balances(row, metric);
+}
+
+function checkRows(lines: Citation[], report: string) {
 	const seen = new Set<string>();
-	for (const row of rows) {
-		const key = JSON.stringify([
-			required(row.transaction_id, "transaction ID"),
-			required(row.transaction_type, "transaction type"),
-		]);
-		if (seen.has(key))
-			throw new Error("Repeated transaction and stage. Inspect source rows.");
-		seen.add(key);
-		for (const b of buckets) {
-			cents(row, `${b}_amount`);
-			cents(row, `${b}_balance`);
+	for (const { row, line } of lines) {
+		try {
+			const key = JSON.stringify([
+				required(row.transaction_id, "transaction ID"),
+				required(row.transaction_type, "transaction type"),
+			]);
+			if (seen.has(key))
+				throw new Error("Repeated transaction and stage. Inspect source rows.");
+			seen.add(key);
+			for (const b of buckets) {
+				cents(row, `${b}_amount`);
+				cents(row, `${b}_balance`);
+			}
+		} catch (error) {
+			throw Error(
+				`${report} row ${line}: ${error instanceof Error ? error.message : "Invalid transaction"}`,
+			);
 		}
 	}
 }
@@ -119,11 +72,14 @@ function inspect(
 	current: Citation[],
 	transactions: Citation[],
 ) {
-	const previous = balances(single(prior, "previous"), "close");
+	const priorSummary = single(prior, "previous");
+	validateSummary(priorSummary);
+	const previous = balances(priorSummary, "close");
 	const summary = single(current, "current");
+	validateSummary(summary);
 	const opening = balances(summary, "open");
 	const rows = transactions.map((x) => x.row);
-	checkRows(rows);
+	checkRows(transactions, input.movements.id);
 	const continuity = buckets.map((bucket) => ({
 		label: `${bucket} carry`,
 		expected: previous[bucket],
@@ -156,9 +112,19 @@ function inspect(
 		.filter((x) => x.expected !== x.observed)
 		.map(
 			(x) =>
-				`${x.label} differs by ${BigInt(x.observed) - BigInt(x.expected)} cents. Inspect the prior close and current opening.`,
+				`${input.previous.id} row ${prior[0]?.line} → ${input.today.id} row ${current[0]?.line}: ${x.label} differs by ${BigInt(x.observed) - BigInt(x.expected)} cents. Inspect the prior close and current opening.`,
 		);
-	issues.push(...daily.issues);
+	issues.push(
+		...daily.issues.map((issue) =>
+			!/^Row /.test(issue)
+				? `${input.today.id} row ${current[0]?.line} · ${input.movements.id}: ${issue}`
+				: issue.replace(
+						/^Row (\d+)/,
+						(_, n) =>
+							`${input.movements.id} row ${transactions[Number(n) - 1]?.line}`,
+					),
+		),
+	);
 	const status =
 		daily.status === "unverified"
 			? "unverified"
@@ -173,7 +139,7 @@ function evaluate(input: Inputs) {
 	const prev = group(input.previous);
 	const today = group(input.today);
 	const tx = group(input.movements);
-	const ids = new Set([...prev.keys(), ...today.keys(), ...tx.keys()]);
+	const ids = roster(input);
 	return [...ids].sort().map((account) => {
 		const prior = prev.get(account) ?? [];
 		const current = today.get(account) ?? [];
@@ -193,7 +159,9 @@ function evaluate(input: Inputs) {
 			return {
 				...sources,
 				status: "unverified",
-				issues: [error instanceof Error ? error.message : "Invalid evidence"],
+				issues: [
+					`${input.previous.id} row ${sources.previousRows.join(",") || "missing"} / ${input.today.id} row ${sources.summaryRows.join(",") || "missing"} · ${error instanceof Error ? error.message : "Invalid evidence"}`,
+				],
 				checks: [],
 			};
 		}
@@ -213,16 +181,58 @@ export function reviewClose(text: string) {
 		return value;
 	});
 	if (packet?.version !== version || !packet.inputs)
-		throw new Error("Expected a Moneytrace synthetic close v1 packet.");
+		throw new Error("Expected a Moneytrace synthetic close v2 packet.");
 	const inputs: Inputs = packet.inputs;
 	const accounts = evaluate(inputs);
-	const result = { version, inputs, accounts, payoutAuthorized: false };
+	const queue = receiptQueue(inputs, accounts);
+	const history = validateDecisions(
+		packet.history === undefined ? [] : packet.history,
+		queue,
+	);
+	const result = {
+		version,
+		inputs,
+		accounts,
+		payoutAuthorized: false,
+		...(queue.items.length
+			? {
+					queue,
+					history,
+					...(history.length ? { reviewedInputs: JSON.stringify(inputs) } : {}),
+				}
+			: {}),
+	};
 	if (JSON.stringify(result, null, 2).length > 1000000)
 		throw new Error("Reduce the sample size for a replayable download.");
-	const replay = "accounts" in packet || "payoutAuthorized" in packet;
+	const replay = Object.keys(packet).some(
+		(k) => k !== "version" && k !== "inputs",
+	);
 	if (replay && JSON.stringify(packet) !== JSON.stringify(result))
 		throw new Error(
 			"Saved review differs from recomputed evidence. Request the original packet.",
 		);
 	return result;
+}
+
+export function recordDecision(
+	review: ReturnType<typeof reviewClose>,
+	entry: Decision,
+) {
+	const history = review.history ?? [];
+	if (
+		history.some(
+			(d) =>
+				d.transfer === entry.transfer &&
+				d.decision === entry.decision &&
+				d.note === entry.note,
+		)
+	)
+		return review;
+	return reviewClose(
+		JSON.stringify({
+			...review,
+			history: [...history, entry],
+			reviewedInputs: JSON.stringify(review.inputs),
+		}),
+	);
 }

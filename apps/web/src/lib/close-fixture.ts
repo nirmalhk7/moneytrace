@@ -1,3 +1,4 @@
+import { type Registry, receiptSample } from "./receipt-fixture";
 export const buckets = ["available", "pending", "locked", "holding"] as const;
 export type EvidenceRow = Record<string, string>;
 
@@ -41,6 +42,8 @@ function report(id: string, type: string, date: string, rows: EvidenceRow[]) {
 		to_date: date,
 		time_zone: "America/New_York",
 		status: "completed",
+		platform_id: "fictional_market",
+		coverage: "all_accounts",
 		row_count: String(rows.length),
 		rows,
 	};
@@ -80,5 +83,32 @@ export function closeFixture(scenario = "gap") {
 		movements.rows = [];
 		movements.row_count = "0";
 	}
-	return { previous, today, movements };
+	const packet: {
+		previous: typeof previous;
+		today: typeof today;
+		movements: typeof movements;
+		registry?: Registry;
+		platform_id: string;
+		expectedAccounts: string[];
+	} = {
+		previous,
+		today,
+		movements,
+		platform_id: "fictional_market",
+		expectedAccounts: ["bacc_market", "bacc_reserve"],
+	};
+	if (scenario === "receipts") {
+		const { registry, rows } = receiptSample();
+		packet.registry = registry;
+		movements.rows = rows;
+		movements.row_count = "7";
+		today.rows[0] = {
+			...market,
+			transaction_count: "7",
+			available_balance_credit: "23000",
+			available_balance_debit: "-4000",
+			available_balance_close: "119000",
+		};
+	}
+	return packet;
 }

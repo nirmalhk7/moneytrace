@@ -2,10 +2,12 @@ import { useState } from "react";
 import { closeFixture } from "../lib/close-fixture";
 import { closeText, reviewClose } from "../lib/close-review";
 import { downloadJson } from "../lib/download";
+import { ReceiptQueue, type ReviewProps } from "./ReceiptQueue";
 import "./close-review.css";
 
 type Review = ReturnType<typeof reviewClose>;
 const presets = {
+	receipts: "Review incoming receipts",
 	gap: "One-cent opening gap",
 	omitted: "Missing offsetting pair",
 	partial: "Truncated file",
@@ -80,7 +82,7 @@ function AccountReview({
 	);
 }
 
-function Results({ review }: { review: Review }) {
+function Results({ review, update }: ReviewProps) {
 	const [only, setOnly] = useState(false);
 	const { previous, today, movements } = review.inputs;
 	const exceptions = review.accounts.filter((a) => a.status !== "consistent");
@@ -109,6 +111,7 @@ function Results({ review }: { review: Review }) {
 			{(only ? exceptions : review.accounts).map((item) => (
 				<AccountReview key={item.account} item={item} review={review} />
 			))}
+			<ReceiptQueue review={review} update={update} />
 			<button
 				type="button"
 				className="button outline"
@@ -148,7 +151,8 @@ export function CloseReview() {
 			<p>
 				Can the books disagree when every daily total matches? Compare two
 				account summaries with the second day’s transactions, including accounts
-				with no activity.
+				with no activity. Choose Review incoming receipts to check who each
+				credit belongs to. Download before switching samples to keep notes.
 			</p>
 			<div className="close-actions">
 				{Object.entries(presets).map(([key, label]) => (
@@ -182,7 +186,15 @@ export function CloseReview() {
 				Run close review
 			</button>
 			{error && <p role="alert">Unverified · {error}</p>}
-			{result && <Results review={result} />}
+			{result && (
+				<Results
+					review={result}
+					update={(next) => {
+						setText(JSON.stringify(next, null, 2));
+						setResult(next);
+					}}
+				/>
+			)}
 			<p>
 				Synthetic evidence only. Agreement cannot prove file authenticity,
 				payment attribution or payout eligibility. No ledger changes.

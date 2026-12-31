@@ -28,6 +28,21 @@ it("investigates and exports a daily exception from the public entry without fet
 		await click("Download close evidence");
 		const saved = save.mock.calls[0]?.[1];
 		expect(reviewClose(JSON.stringify(saved))).toEqual(saved);
+		await click("Review incoming receipts");
+		await click("Run close review");
+		expect(section.textContent).toContain("Alder · $115.00");
+		expect(section.textContent).toContain("2 in suspense");
+		const form = section.querySelectorAll("form")[2];
+		const note = form?.querySelector("input");
+		if (!form || !note) throw Error("No receipt form");
+		note.value = "Check number assignment";
+		await act(async () => form.requestSubmit());
+		await click("Download close evidence");
+		const reviewed = reviewClose(JSON.stringify(save.mock.calls[1]?.[1]));
+		expect(reviewed.history).toEqual([
+			{ transfer: "acht_3", decision: "wait", note: "Check number assignment" },
+		]);
+		expect(reviewed.payoutAuthorized).toBe(false);
 		await click("Truncated file");
 		expect(section.textContent).not.toContain("Download close evidence");
 		await click("Run close review");
