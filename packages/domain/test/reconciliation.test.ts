@@ -42,6 +42,79 @@ const reconcileSettlement = (
 ).reconcileSettlement;
 
 describe("settlement reconciliation", () => {
+	const payout: domain.ExpectedTransfer = {
+		transferId: "acht_synthetic",
+		amountMinor: "9000",
+		status: "settled",
+		settlementLedgerEntryPresent: true,
+		returnLedgerEntryPresent: false,
+	};
+	const reportRow = (transactionType: string, amountMinor: string) => ({
+		transactionId: payout.transferId,
+		transactionType,
+		amountMinor,
+	});
+
+	it.each([
+		["ach.incoming_transfer.settled", "9000"],
+		["ach.outgoing_transfer.submitted", "-9000"],
+		["ach.outgoing_transfer.canceled", "9000"],
+		[" ", "-9000"],
+	])("does not count %s as settlement evidence", (type, cents) => {
+		expect(
+			domain
+				.reconcileSettlement([payout], [reportRow(type, cents)])
+				.map(({ classification }) => classification)
+				.sort(),
+		).toEqual(["missing_bank_transaction", "unexpected_transaction_type"]);
+	});
+
+	it("checks signed settlement and return amounts and keeps conflicting copies unresolved", () => {
+		const settled = (cents: string) =>
+			reportRow("ach.outgoing_transfer.settled", cents);
+		const returned = (cents: string) =>
+			reportRow("ach.outgoing_transfer.returned", cents);
+		const late = {
+			...payout,
+			status: "returned",
+			returnLedgerEntryPresent: true,
+		} as const;
+		expect(
+			domain.reconcileSettlement([payout], [settled("-9000")])[0]
+				?.classification,
+		).toBe("matched");
+		expect(
+			domain.reconcileSettlement([payout], [settled("9000")])[0]
+				?.classification,
+		).toBe("amount_mismatch");
+		expect(
+			domain.reconcileSettlement([late], [returned("9000")])[0]?.classification,
+		).toBe("returned");
+		expect(
+			domain.reconcileSettlement([late], [returned("-9000")])[0]
+				?.classification,
+		).toBe("amount_mismatch");
+		expect(
+			domain
+				.reconcileSettlement([late], [settled("-9000")])
+				.map(({ classification }) => classification),
+		).toContain("missing_bank_transaction");
+		const duplicate = [returned("9000"), returned("-9000")];
+		const findings = domain.reconcileSettlement([late], duplicate);
+		expect(findings).toEqual(
+			domain.reconcileSettlement([late], [...duplicate].reverse()),
+		);
+		expect(findings.map(({ classification }) => classification)).toEqual([
+			"amount_mismatch",
+			"duplicate_report_transaction",
+		]);
+		const early = { ...late, settlementLedgerEntryPresent: false };
+		expect(
+			domain.reconcileSettlement([early], [returned("-9000")])[0]
+				?.classification,
+		).toBe("returned");
+	});
+
 	it("never reports a match when a duplicate settlement disagrees", () => {
 		const transferId = "conflicting_settlement";
 		const findings = domain.reconcileSettlement(
@@ -117,7 +190,7 @@ describe("settlement reconciliation", () => {
 					transferId: "acht_returned",
 					amountMinor: "3000",
 					status: "returned",
-					settlementLedgerEntryPresent: false,
+					settlementLedgerEntryPresent: true,
 					returnLedgerEntryPresent: true,
 				},
 				{

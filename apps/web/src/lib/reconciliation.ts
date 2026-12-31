@@ -1,3 +1,5 @@
+import { isReportTimestamp, parseReportJson } from "@money-trace/domain";
+
 export type ColumnReportRow = {
 	effective_at: string;
 	bank_account_id: string;
@@ -21,12 +23,7 @@ export function isRepairableSettlementFinding(
 export function parseColumnReportJson(text: string): {
 	rows: ColumnReportRow[];
 } {
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(text);
-	} catch {
-		throw new Error("Column report is not valid JSON.");
-	}
+	const parsed = parseReportJson(text);
 	if (!Array.isArray(parsed)) {
 		throw new Error("Column report must be a JSON array of transaction rows.");
 	}
@@ -45,11 +42,11 @@ function parseRow(value: unknown, index: number): ColumnReportRow {
 		"transaction_type",
 	] as const;
 	for (const field of requiredStrings) {
-		if (typeof row[field] !== "string" || row[field].length === 0) {
+		if (typeof row[field] !== "string" || row[field].trim().length === 0) {
 			throw new Error(`Column report row ${index + 1} needs ${field}.`);
 		}
 	}
-	if (!Number.isFinite(Date.parse(row.effective_at as string))) {
+	if (!isReportTimestamp(row.effective_at as string)) {
 		throw new Error(
 			`Column report row ${index + 1} has an invalid effective_at.`,
 		);

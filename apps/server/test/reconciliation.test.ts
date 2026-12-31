@@ -1,12 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Pool } from "pg";
 import type { FastifyInstance } from "fastify";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app";
+import { migrate } from "../src/database/migrate";
 import { approveJob, createDraftJob } from "../src/jobs/store";
 import { createPayoutBatch } from "../src/payouts/store";
 import { submitPayoutBatch } from "../src/payouts/submissions";
-import { migrate } from "../src/database/migrate";
 import { createIsolatedTestPool } from "./test-pool";
 
 let pool: Pool;
@@ -103,6 +103,58 @@ describe("settlement reconciliation API", () => {
 	afterAll(async () => {
 		await app.close();
 		await cleanup();
+	});
+
+	it("validates raw report cents, calendar dates and identifiers before importing", async () => {
+		const row = {
+			effective_at: "2028-02-29T12:00:00-05:00",
+			bank_account_id: "bacc_synthetic",
+			transaction_id: "acht_synthetic",
+			transaction_type: "ach.outgoing_transfer.settled",
+			currency: "USD",
+			available_amount: "-9000",
+		};
+		const upload = (
+			reportId: string,
+			patch: Partial<typeof row>,
+			cents?: string,
+		) => {
+			const json = JSON.stringify({ reportId, rows: [{ ...row, ...patch }] });
+			return app.inject({
+				method: "POST",
+				url: "/api/reconciliation/reports",
+				headers: { "content-type": "application/json" },
+				payload: cents ? json.replace('"-9000"', cents) : json,
+			});
+		};
+		const reportId = "raw-cents-control";
+		expect((await upload(reportId, {}, "-9000.0000000000001")).statusCode).toBe(
+			400,
+		);
+		expect(
+			(await upload(reportId, { effective_at: "2026-02-29T12:00:00Z" }))
+				.statusCode,
+		).toBe(400);
+		for (const field of [
+			"bank_account_id",
+			"transaction_id",
+			"transaction_type",
+		]) {
+			expect((await upload(reportId, { [field]: " \t" })).statusCode).toBe(400);
+		}
+		expect((await upload(reportId, {}, "-9000")).statusCode).toBe(201);
+		expect((await upload(reportId, {}, "-9.000e3")).json()).toEqual({
+			reportId,
+			importedRows: 0,
+		});
+		expect(
+			(await upload("quoted-cents", { available_amount: "-9007199254740993" }))
+				.statusCode,
+		).toBe(201);
+		const { rows } = (
+			await app.inject("/api/reconciliation?reportId=quoted-cents")
+		).json();
+		expect(rows).toMatchObject([{ amountMinor: "-9007199254740993" }]);
 	});
 
 	it("imports a Column report once and links known and untracked transactions", async () => {
