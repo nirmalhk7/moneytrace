@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PositivePayPreview } from "./PositivePayPreview";
 
 type Direction = "credit" | "debit";
 type Phase = "scheduled" | "settled" | "returned";
@@ -66,6 +67,7 @@ export function InboundAchDemo() {
 					Column sandbox simulation guide
 				</a>
 			</p>
+			<PositivePayPreview />
 		</section>
 	);
 }
